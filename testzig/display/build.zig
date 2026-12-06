@@ -103,6 +103,14 @@ fn preprocessScript(b: *std.Build, python: []const u8, idf_path: []const u8) []c
         \\    flags.append(t)
         \\    i += 1
         \\
+        \\# -I и -D собираем со всех юнитов: у esp_lcd в путях нет esp_wifi и наоборот
+        \\seen = set(flags)
+        \\for e in db:
+        \\    for t in shlex.split(e["command"]):
+        \\        if (t.startswith("-I") or t.startswith("-D")) and len(t) > 2 and t not in seen:
+        \\            seen.add(t)
+        \\            flags.append(t)
+        \\
         \\cmd = ["riscv32-esp-elf-gcc"] + flags + ["-std=gnu17", "-E", "-P", "-dD", "-o", out, "src/idf.h"]
         \\r = subprocess.run(cmd, capture_output=True)
         \\if r.returncode != 0:

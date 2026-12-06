@@ -1,5 +1,4 @@
 // Заголовок, который gcc препроцессит, а zig translate-c превращает в биндинги.
-// Здесь только то, что нужно звать из Zig: IDF сам делает всю работу.
 
 #ifndef ESP_PLATFORM
 #define ESP_PLATFORM 1
@@ -17,3 +16,6 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_io_spi.h"
 #include "esp_heap_caps.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "nvs_flash.h"
