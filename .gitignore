@@ -1,0 +1,22 @@
+# zig
+.zig-cache/
+zig-out/
+
+# ESP-IDF
+build/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+managed_components/
+
+# python / venv
+.venv/
+__pycache__/
+*.py[cod]
+
+# редакторы и ос
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
