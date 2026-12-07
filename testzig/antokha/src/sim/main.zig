@@ -290,20 +290,6 @@ fn drawScene(app: *App) void {
         rl.drawSphere(d, 0.004, c_foot);
     }
 
-    // полигон опоры
-    const support = app.robot.telemetry().support;
-    if (support.count >= 3) {
-        var j: u8 = 0;
-        while (j < support.count) : (j += 1) {
-            const p1 = support.points[j];
-            const p2 = support.points[(j + 1) % support.count];
-            rl.drawLine3D(
-                .{ .x = p1.x, .y = p1.y, .z = 0.001 },
-                .{ .x = p2.x, .y = p2.y, .z = 0.001 },
-                Color{ .r = 70, .g = 120, .b = 70, .a = 255 },
-            );
-        }
-    }
 }
 
 fn drawHud(app: *App) void {
