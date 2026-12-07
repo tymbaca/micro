@@ -56,7 +56,9 @@ pub fn run(
         .{ .ctx = &ctx, .read_fn = imuRead },
         .{},
     );
-    robot.controller.base_height = sim.world.body_height;
+    robot.controller.base_height = world.height;
+    robot.gait.params.height = world.height;
+    robot.gait.setParams(robot.gait.params, robot.attach);
 
     try out.appendSlice(allocator, "t,x,y,z,roll,pitch,yaw,support,saturated,current\n");
 
@@ -155,6 +157,20 @@ test "turning in place does not tip over" {
     try std.testing.expect(@abs(summary.yaw) > 0.4);
     try std.testing.expect(summary.max_pitch < 0.5);
     try std.testing.expect(summary.max_roll < 0.5);
+}
+
+test "long tibia still stands and walks" {
+    var cfg = hex.config.default();
+    for (0..6) |i| cfg.legs[i].tibia = 0.100;
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    const summary = try run(std.testing.allocator, cfg, 2.0, .{ .vx = 0.08 }, &buf);
+    std.debug.print("long tibia: drift={d:.3} sat={d:.2} cur={d:.2} pitch={d:.2} fell={}\n", .{
+        summary.drift, summary.max_saturation, summary.max_current, summary.max_pitch, summary.fell,
+    });
+    try std.testing.expect(!summary.fell);
+    try std.testing.expect(summary.max_pitch < 0.5);
+    try std.testing.expect(summary.drift > 0.01);
 }
 
 test "walking forward does not fall and makes some headway" {

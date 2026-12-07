@@ -72,6 +72,8 @@ const App = struct {
             .{ .ctx = self.imu_ctx, .read_fn = imuRead },
             .{ .ctx = null, .now_ms_fn = nowMs },
         );
+        self.robot.gait.params.height = self.world.height;
+        self.robot.controller.base_height = self.world.height;
 
         self.camera = .{
             .position = .{ .x = 0.4, .y = -0.4, .z = 0.35 },
@@ -121,6 +123,8 @@ const App = struct {
         self.world.deinit();
         self.world.* = try World.init(self.allocator, self.cfg);
         self.imu_ctx.world = self.world;
+        self.robot.gait.params.height = self.world.height;
+        self.robot.gait.setParams(self.robot.gait.params, self.robot.attach);
         self.robot.reset();
         self.rememberSliders();
     }

@@ -8,8 +8,21 @@ const leg_mod = @import("hexapod").leg;
 const servo_model = @import("servo_model.zig");
 
 pub const ground_friction: f32 = 1.5;
-pub const body_height: f32 = 0.080;
 pub const default_stand: f32 = 0.060;
+
+/// Желаемый изгиб колена в стойке. Высота корпуса считается от него,
+/// поэтому длинная голень делает робота выше, а не складывает ногу вдвое.
+pub const standing_knee: f32 = -1.20;
+
+/// Высота корпуса, при которой колено согнуто на standing_knee.
+pub fn standingHeight(cfg: config.Config, stand: f32, foot_clearance: f32) f32 {
+    const g = cfg.legs[0];
+    const gamma = std.math.pi + standing_knee; // внутренний угол в колене
+    const d2 = g.femur * g.femur + g.tibia * g.tibia - 2.0 * g.femur * g.tibia * @cos(gamma);
+    const u = @max(stand - g.coxa, 0.001);
+    const z2 = @max(d2 - u * u, 1e-6);
+    return @sqrt(z2) + foot_clearance;
+}
 pub const physics_dt: f32 = 1.0 / 240.0;
 pub const substeps: c_int = 16;
 
@@ -37,6 +50,8 @@ pub const World = struct {
     world_id: b3.b3WorldId,
     cfg: config.Config,
     stand: f32 = default_stand,
+    /// Высота корпуса над землёй, пересчитывается под геометрию ног.
+    height: f32 = 0.080,
     body_id: b3.b3BodyId,
     ground_id: b3.b3BodyId,
     legs: [6]LegBodies,
@@ -63,11 +78,12 @@ pub const World = struct {
             .joints = undefined,
         };
 
+        self.height = standingHeight(cfg, self.stand, cfg.legs[0].foot_radius);
         self.standing = self.computeStanding();
         self.targets = self.standing;
 
         self.ground_id = makeGround(world_id);
-        self.body_id = makeBody(world_id, b3.b3_dynamicBody, .{ .x = 0, .y = 0, .z = body_height }, .identity());
+        self.body_id = makeBody(world_id, b3.b3_dynamicBody, .{ .x = 0, .y = 0, .z = self.height }, .identity());
         addCapsule(
             self.body_id,
             .{ .x = -0.045 },
@@ -88,7 +104,7 @@ pub const World = struct {
             const q_femur = qz.mul(vec.Quat.fromAxisAngle(.{ .y = 1 }, a_pitch));
             const q_tibia = qz.mul(vec.Quat.fromAxisAngle(.{ .y = 1 }, a_pitch + a_knee));
 
-            const base = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y, .z = body_height };
+            const base = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y, .z = self.height };
             const coxa_tip = base.add(q_coxa.rotateVec(.{ .x = g.coxa }));
             const femur_tip = coxa_tip.add(q_femur.rotateVec(.{ .x = g.femur }));
 
@@ -168,7 +184,7 @@ pub const World = struct {
             .{ .angle_min = -3.0, .angle_max = 3.0 },
         };
         const attach = body_mod.attachPoints(self.cfg.body_radius);
-        const pose = body_mod.Pose{ .pos = .{ .z = body_height } };
+        const pose = body_mod.Pose{ .pos = .{ .z = self.height } };
         for (0..6) |i| {
             const a = attach[i].yaw;
             const foot = vec.Vec3{
