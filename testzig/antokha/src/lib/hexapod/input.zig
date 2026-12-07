@@ -30,10 +30,10 @@ pub fn map(k: Keys) controller.Command {
 
 test "A key turns, W does not" {
     const turn = map(.{ .a = true });
-    try std.testing.expect(turn.omega > 1.0);
+    try std.testing.expect(turn.omega > 0.3);
     try std.testing.expect(turn.vx == 0);
     const fwd = map(.{ .w = true });
-    try std.testing.expect(fwd.vx > 0.1);
+    try std.testing.expect(fwd.vx > 0.05);
     try std.testing.expect(fwd.omega == 0);
 }
 

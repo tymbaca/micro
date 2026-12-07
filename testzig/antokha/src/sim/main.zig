@@ -3,7 +3,7 @@ const rl = @import("raylib");
 const hex = @import("hexapod");
 
 const sim = @import("sim.zig");
-const Hexapod = sim.hexapod.Hexapod;
+const Simulator = sim.simulator.Simulator;
 const ui = @import("ui.zig");
 
 const Color = rl.Color;
@@ -16,7 +16,7 @@ const c_text = Color{ .r = 210, .g = 210, .b = 215, .a = 255 };
 
 const App = struct {
     allocator: std.mem.Allocator,
-    hexapod: Hexapod,
+    simu: Simulator,
     camera: rl.Camera3D,
     cam_yaw: f32 = -0.7,
     cam_pitch: f32 = 0.5,
@@ -29,7 +29,7 @@ const App = struct {
 
     fn init(self: *App, allocator: std.mem.Allocator) !void {
         self.allocator = allocator;
-        try self.hexapod.init(allocator, hex.config.default());
+        try self.simu.init(allocator, hex.config.default());
 
         self.camera = .{
             .position = .{ .x = 0.4, .y = -0.4, .z = 0.35 },
@@ -43,8 +43,8 @@ const App = struct {
     }
 
     fn buildSliders(self: *App) void {
-        const cfg = &self.hexapod.cfg;
-        const par = &self.hexapod.robot.gait.params;
+        const cfg = &self.simu.cfg;
+        const par = &self.simu.robot.gait.params;
         const leg = &cfg.legs[0];
         const x: f32 = 20;
         const y: f32 = 90;
@@ -70,30 +70,30 @@ const App = struct {
     }
 
     fn rememberSliders(self: *App) void {
-        const l = self.hexapod.cfg.legs[0];
+        const l = self.simu.cfg.legs[0];
         self.saved_legs = .{ l.coxa, l.femur, l.tibia };
-        self.saved_mass = self.hexapod.cfg.mass.body;
-        self.saved_stand = self.hexapod.robot.gait.params.stand;
+        self.saved_mass = self.simu.cfg.mass.body;
+        self.saved_stand = self.simu.robot.gait.params.stand;
     }
 
     /// Геометрия требует пересборки, масса и стойка применяются на месте.
     fn syncSliders(self: *App) void {
-        const cfg = self.hexapod.cfg;
+        const cfg = self.simu.cfg;
         const l = cfg.legs[0];
         if (l.coxa != self.saved_legs[0] or l.femur != self.saved_legs[1] or l.tibia != self.saved_legs[2]) {
             var next = cfg;
             for (0..6) |i| next.legs[i] = next.legs[0];
-            self.hexapod.setConfig(next) catch {};
+            self.simu.setConfig(next) catch {};
             self.rememberSliders();
             return;
         }
         if (cfg.mass.body != self.saved_mass) {
             self.saved_mass = cfg.mass.body;
-            self.hexapod.world.applyMass(cfg);
+            self.simu.world.applyMass(cfg);
         }
-        if (self.hexapod.robot.gait.params.stand != self.saved_stand) {
-            self.saved_stand = self.hexapod.robot.gait.params.stand;
-            self.hexapod.robot.gait.setParams(self.hexapod.robot.gait.params, self.hexapod.robot.attach);
+        if (self.simu.robot.gait.params.stand != self.saved_stand) {
+            self.saved_stand = self.simu.robot.gait.params.stand;
+            self.simu.robot.gait.setParams(self.simu.robot.gait.params, self.simu.robot.attach);
         }
     }
 };
@@ -115,7 +115,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         std.debug.print("sim init failed\n", .{});
         return;
     };
-    defer app.hexapod.deinit();
+    defer app.simu.deinit();
 
     const dt = 1.0 / 240.0;
     while (!rl.windowShouldClose()) {
@@ -129,19 +129,19 @@ pub fn main(init: std.process.Init.Minimal) void {
             .space = rl.isKeyDown(.space),
         };
         if (rl.isKeyPressed(.r)) {
-            app.hexapod.setConfig(app.hexapod.cfg) catch {};
+            app.simu.setConfig(app.simu.cfg) catch {};
         }
-        if (rl.isKeyPressed(.one)) app.hexapod.setPolicy(.tripod);
-        if (rl.isKeyPressed(.two)) app.hexapod.setPolicy(.tetrapod);
-        if (rl.isKeyPressed(.three)) app.hexapod.setPolicy(.ripple);
-        if (rl.isKeyPressed(.four)) app.hexapod.setPolicy(.wave);
+        if (rl.isKeyPressed(.one)) app.simu.setPolicy(.tripod);
+        if (rl.isKeyPressed(.two)) app.simu.setPolicy(.tetrapod);
+        if (rl.isKeyPressed(.three)) app.simu.setPolicy(.ripple);
+        if (rl.isKeyPressed(.four)) app.simu.setPolicy(.wave);
 
         const movement = hex.input.map(keys);
         // Несколько тиков на кадр: фиксированный шаг физики.
         const frame = @min(rl.getFrameTime(), 0.05);
         var acc = frame;
         while (acc > 0) : (acc -= dt) {
-            app.hexapod.step(dt, movement);
+            app.simu.step(dt, movement);
         }
 
         const mouse = rl.getMousePosition();
@@ -173,7 +173,7 @@ pub fn main(init: std.process.Init.Minimal) void {
 
         // Камера вращается вокруг самого робота, иначе при ходьбе он уползает
         // из центра и орбита выглядит как рывки в разные стороны.
-        const body = app.hexapod.bodyPos();
+        const body = app.simu.bodyPos();
         const target = ui.Vec3f{ .x = body.x, .y = body.y, .z = body.z };
         const eye = ui.orbitPosition(target, app.cam_yaw, app.cam_pitch, app.cam_dist);
         app.camera.target = .{ .x = target.x, .y = target.y, .z = target.z };
@@ -206,8 +206,8 @@ fn drawFloorGrid() void {
 
 fn drawScene(app: *App) void {
     drawFloorGrid();
-    const pose = app.hexapod.bodyPose();
-    const attach = hex.body.attachPoints(app.hexapod.cfg.body_radius);
+    const pose = app.simu.bodyPose();
+    const attach = hex.body.attachPoints(app.simu.cfg.body_radius);
 
     // корпус — шестиугольник
     var prev: ?rl.Vector3 = null;
@@ -223,7 +223,7 @@ fn drawScene(app: *App) void {
     if (prev) |pv| if (first) |fv| rl.drawLine3D(pv, fv, c_body);
 
     for (0..6) |i| {
-        const pts = app.hexapod.legPoints(i);
+        const pts = app.simu.legPoints(i);
         const base = hex.body.toWorld(pose, attach[i].local);
         const a = rl.Vector3{ .x = base.x, .y = base.y, .z = base.z };
         const b = rl.Vector3{ .x = pts[0].x, .y = pts[0].y, .z = pts[0].z };
@@ -231,7 +231,7 @@ fn drawScene(app: *App) void {
         const d = rl.Vector3{ .x = pts[2].x, .y = pts[2].y, .z = pts[2].z };
         rl.drawLine3D(a, b, c_leg);
         rl.drawLine3D(b, c, c_leg);
-        const hot = app.hexapod.telemetry().clamped[i * 3 + 1] or app.hexapod.telemetry().clamped[i * 3 + 2];
+        const hot = app.simu.telemetry().clamped[i * 3 + 1] or app.simu.telemetry().clamped[i * 3 + 2];
         rl.drawLine3D(c, d, if (hot) c_hot else c_leg);
         rl.drawSphere(d, 0.004, c_foot);
     }
@@ -243,8 +243,8 @@ fn drawHud(app: *App) void {
 
     for (app.sliders) |s| s.draw();
 
-    const cfg = app.hexapod.cfg;
-    const tel = app.hexapod.telemetry();
+    const cfg = app.simu.cfg;
+    const tel = app.simu.telemetry();
     const p = tel.pose;
     var buf: [256]u8 = undefined;
     const line1 = ui.textZ(&buf, "pose x={d:.3} y={d:.3} z={d:.3}", .{ p.pos.x, p.pos.y, p.pos.z });
@@ -254,14 +254,14 @@ fn drawHud(app: *App) void {
     var current: f32 = 0;
     for (0..18) |i| {
         if (tel.clamped[i]) clamped += 1;
-        current += sim.servo_model.current(cfg.servo, app.hexapod.motorTorque(i));
+        current += sim.servo_model.current(cfg.servo, app.simu.motorTorque(i));
     }
     var buf2: [256]u8 = undefined;
     const line2 = ui.textZ(&buf2, "servo limit: {d}/18  current: {d:.2} A", .{ clamped, current });
     rl.drawText(line2, 900, 112, 14, if (clamped > 0) c_hot else c_text);
 
     var buf3: [256]u8 = undefined;
-    const line3 = ui.textZ(&buf3, "gait {s}  phase {d:.2}", .{ @tagName(app.hexapod.policy()), tel.gait_phase });
+    const line3 = ui.textZ(&buf3, "gait {s}  phase {d:.2}", .{ @tagName(app.simu.policy()), tel.gait_phase });
     rl.drawText(line3, 900, 134, 14, c_text);
 
     if (tel.fallen) rl.drawText("FELL", 900, 156, 20, c_hot);

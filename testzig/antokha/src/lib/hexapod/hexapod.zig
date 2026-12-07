@@ -7,7 +7,6 @@ const gait_mod = @import("gait.zig");
 const controller_mod = @import("controller.zig");
 const servo_map = @import("servo_map.zig");
 const input = @import("input.zig");
-const ServoBus = @import("ports/servo_bus.zig").ServoBus;
 const ImuPort = @import("ports/imu.zig").Imu;
 const ImuSample = @import("ports/imu.zig").ImuSample;
 const Clock = @import("ports/clock.zig").Clock;
@@ -27,51 +26,62 @@ pub const Telemetry = struct {
     fallen: bool = false,
 };
 
-pub const Robot = struct {
+/// Сам робот: ноги, походка, контроллер и датчики.
+/// Про физику и сервоприводы ничего не знает: после step() отдаёт целевые
+/// углы, а применяет их либо симуляция (к world), либо прошивка (к PCA9685).
+pub const Hexapod = struct {
     cfg: config.Config,
     attach: [6]body.AttachPoint,
     legs: [6]leg_mod.Leg,
     channels: [config.SERVO_COUNT]servo_map.Channel,
     controller: controller_mod.Controller,
     gait: gait_mod.Gait,
-    bus: ServoBus,
     imu_port: ImuPort,
     clock: Clock,
     tel: Telemetry = .{},
 
-    pub fn init(cfg: config.Config, bus: ServoBus, imu_port: ImuPort, clock: Clock) Robot {
-        var r = Robot{
+    pub fn init(cfg: config.Config, imu_port: ImuPort, clock: Clock) Hexapod {
+        var h = Hexapod{
             .cfg = cfg,
             .attach = body.attachPoints(cfg.body_radius),
             .legs = undefined,
             .channels = undefined,
             .controller = controller_mod.Controller.init(.{}),
             .gait = gait_mod.Gait.init(.{}, body.attachPoints(cfg.body_radius)),
-            .bus = bus,
             .imu_port = imu_port,
             .clock = clock,
         };
+        h.applyConfig(cfg);
+        return h;
+    }
+
+    /// Сменить конфиг на лету: геометрия ног, каналы, пределы.
+    pub fn applyConfig(self: *Hexapod, cfg: config.Config) void {
+        self.cfg = cfg;
+        self.attach = body.attachPoints(cfg.body_radius);
         for (0..6) |i| {
-            r.legs[i] = .{ .geom = cfg.legs[i], .limits = cfg.limits };
+            self.legs[i] = .{ .geom = cfg.legs[i], .limits = cfg.limits };
         }
         for (0..config.SERVO_COUNT) |i| {
             const lim = cfg.limits[i % 3];
-            r.channels[i] = .{
+            self.channels[i] = .{
                 .angle_min = lim.angle_min,
                 .angle_max = lim.angle_max,
                 .deadband = cfg.servo.deadband,
             };
         }
-        return r;
+        self.gait.setParams(self.gait.params, self.attach);
     }
 
-    pub fn reset(self: *Robot) void {
+    pub fn reset(self: *Hexapod) void {
         self.controller = controller_mod.Controller.init(.{});
         self.gait = gait_mod.Gait.init(self.gait.params, self.attach);
         self.tel = .{};
     }
 
-    pub fn tick(self: *Robot, dt: f32, cmd: Command) void {
+    /// Посчитать шаг. Целевые углы кладутся в telemetry().targets,
+    /// читать их через getServoValue().
+    pub fn step(self: *Hexapod, dt: f32, cmd: Command) void {
         self.controller.update(dt, cmd);
         const pose = self.controller.pose();
 
@@ -101,70 +111,72 @@ pub const Robot = struct {
             const a = self.tel.imu.accel;
             self.tel.fallen = a.len() < 4.0;
         }
-
-        self.bus.write(&self.tel.targets, self.clock.now_ms());
     }
 
-    pub fn telemetry(self: *const Robot) *const Telemetry {
+    /// Целевой угол сервы, рад. leg 0..5, joint 0..2 (coxa, femur, tibia).
+    pub fn getServoValue(self: *const Hexapod, leg: usize, joint: usize) f32 {
+        if (leg > 5 or joint > 2) return 0;
+        return self.tel.targets[config.Config.servoIndex(leg, joint)];
+    }
+
+    /// Время последнего тика для прошивки, мс.
+    pub fn nowMs(self: *const Hexapod) u32 {
+        return self.clock.now_ms();
+    }
+
+    pub fn telemetry(self: *const Hexapod) *const Telemetry {
         return &self.tel;
     }
-};
 
-const FakeBus = struct {
-    last: [config.SERVO_COUNT]f32 = @splat(0),
-    calls: usize = 0,
-
-    fn write(ctx: ?*anyopaque, targets: []const f32, t: u32) void {
-        _ = t;
-        const self: *FakeBus = @ptrCast(@alignCast(ctx.?));
-        @memcpy(self.last[0..targets.len], targets);
-        self.calls += 1;
+    pub fn setPolicy(self: *Hexapod, policy: gait_mod.Policy) void {
+        self.gait.setPolicy(policy);
     }
 };
 
-fn testRobot(bus: *FakeBus) Robot {
-    return Robot.init(config.default(), .{ .ctx = bus, .write_fn = FakeBus.write }, .{}, .{});
-}
-
-test "tick writes 18 finite targets" {
-    var bus = FakeBus{};
-    var robot = testRobot(&bus);
-    for (0..10) |_| robot.tick(0.005, .{});
-    try std.testing.expectEqual(@as(usize, 10), bus.calls);
-    for (bus.last) |a| try std.testing.expect(std.math.isFinite(a));
+test "step produces 18 finite servo values" {
+    var hx = Hexapod.init(config.default(), .{}, .{});
+    for (0..10) |_| hx.step(0.005, .{});
+    for (0..6) |leg| {
+        for (0..3) |joint| {
+            try std.testing.expect(std.math.isFinite(hx.getServoValue(leg, joint)));
+        }
+    }
+    try std.testing.expectEqual(@as(f32, 0), hx.getServoValue(9, 9));
 }
 
 test "walking changes the servo targets" {
-    var bus = FakeBus{};
-    var robot = testRobot(&bus);
-    robot.tick(0.005, .{});
-    const first = bus.last;
-    for (0..40) |_| robot.tick(0.005, .{ .vx = 0.15 });
-    try std.testing.expect(!std.mem.eql(f32, &first, &bus.last));
+    var hx = Hexapod.init(config.default(), .{}, .{});
+    hx.step(0.005, .{});
+    const first = hx.telemetry().targets;
+    for (0..40) |_| hx.step(0.005, .{ .vx = 0.15 });
+    try std.testing.expect(!std.mem.eql(f32, &first, &hx.telemetry().targets));
 }
 
 test "targets never exceed servo limits" {
-    var bus = FakeBus{};
-    var robot = testRobot(&bus);
+    var hx = Hexapod.init(config.default(), .{}, .{});
     for (0..600) |_| {
-        robot.tick(0.005, .{ .vx = 0.3, .omega = 2.0 });
-        for (robot.telemetry().targets) |a| try std.testing.expect(@abs(a) <= 1.5708 + 1e-3);
+        hx.step(0.005, .{ .vx = 0.3, .omega = 2.0 });
+        for (0..3) |joint| {
+            const lim = config.default().limits[joint];
+            for (0..6) |leg| {
+                const v = hx.getServoValue(leg, joint);
+                try std.testing.expect(v >= lim.angle_min - 1e-3 and v <= lim.angle_max + 1e-3);
+            }
+        }
     }
 }
 
 test "reset returns to the start pose" {
-    var bus = FakeBus{};
-    var robot = testRobot(&bus);
-    for (0..100) |_| robot.tick(0.005, .{ .vx = 0.15, .omega = 0.5 });
-    robot.reset();
-    robot.tick(0.005, .{});
-    try std.testing.expectApproxEqAbs(@as(f32, 0), robot.telemetry().pose.pos.x, 1e-5);
-    try std.testing.expectApproxEqAbs(@as(f32, 0), robot.telemetry().pose.yaw, 1e-5);
+    var hx = Hexapod.init(config.default(), .{}, .{});
+    for (0..100) |_| hx.step(0.005, .{ .vx = 0.15, .omega = 0.5 });
+    hx.reset();
+    hx.step(0.005, .{});
+    try std.testing.expectApproxEqAbs(@as(f32, 0), hx.telemetry().pose.pos.x, 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), hx.telemetry().pose.yaw, 1e-5);
 }
 
 test "standing robot is not fallen without imu" {
-    var bus = FakeBus{};
-    var robot = testRobot(&bus);
-    for (0..10) |_| robot.tick(0.005, .{});
-    try std.testing.expect(!robot.telemetry().fallen);
+    var hx = Hexapod.init(config.default(), .{}, .{});
+    for (0..10) |_| hx.step(0.005, .{});
+    try std.testing.expect(!hx.telemetry().fallen);
 }

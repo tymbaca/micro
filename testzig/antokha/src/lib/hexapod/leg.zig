@@ -111,8 +111,10 @@ test "knee is bent downward for a target below" {
 }
 
 test "yaw follows the target direction" {
-    const r = testLeg().inverse(.{ .x = 0.0, .y = 0.08, .z = -0.08 });
-    try std.testing.expectApproxEqAbs(std.math.pi / 2.0, r.joints.yaw, 0.05);
+    // yaw ограничен ±1.2 рад, поэтому берём направление внутри зоны
+    const r = testLeg().inverse(.{ .x = 0.06, .y = 0.05, .z = -0.08 });
+    const expected = std.math.atan2(@as(f32, 0.05), @as(f32, 0.06));
+    try std.testing.expectApproxEqAbs(expected, r.joints.yaw, 0.05);
 }
 
 test "reachable rejects a stretched leg" {

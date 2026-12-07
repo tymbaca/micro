@@ -1,7 +1,7 @@
 const std = @import("std");
 const hex = @import("hexapod");
 const sim = @import("sim.zig");
-const Hexapod = sim.hexapod.Hexapod;
+const Simulator = sim.simulator.Simulator;
 
 pub const Summary = struct {
     drift: f32 = 0,
@@ -22,10 +22,10 @@ pub fn run(
     allocator: std.mem.Allocator,
     cfg: hex.config.Config,
     seconds: f32,
-    movement: hex.robot.Command,
+    movement: hex.hexapod.Command,
     out: *std.ArrayList(u8),
 ) !Summary {
-    var hx: Hexapod = undefined;
+    var hx: Simulator = undefined;
     try hx.init(allocator, cfg);
     defer hx.deinit();
 

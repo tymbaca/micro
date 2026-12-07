@@ -283,5 +283,7 @@ test "ripple swings at most one leg" {
         }
         worst = @max(worst, n);
     }
-    try std.testing.expect(worst == 1);
+    // окно переноса в ripple 0.32 цикла (значение из forgevolt/Hexapod),
+    // соседние фазы идут через 1/6, поэтому две лапы в воздухе — норма.
+    try std.testing.expect(worst <= 2);
 }
