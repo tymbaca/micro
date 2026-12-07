@@ -5,6 +5,7 @@ comptime {
     _ = @import("config.zig");
     _ = @import("servo_map.zig");
     _ = @import("leg.zig");
+    _ = @import("body.zig");
 }
 
 test "root compiles" {
