@@ -160,7 +160,9 @@ pub fn main(init: std.process.Init.Minimal) void {
             app.world.setTargets(&app.world.standingTargets());
         }
         if (rl.isKeyPressed(.one)) app.robot.gait.setPolicy(.tripod);
-        if (rl.isKeyPressed(.two)) app.robot.gait.setPolicy(.ripple);
+        if (rl.isKeyPressed(.two)) app.robot.gait.setPolicy(.tetrapod);
+        if (rl.isKeyPressed(.three)) app.robot.gait.setPolicy(.ripple);
+        if (rl.isKeyPressed(.four)) app.robot.gait.setPolicy(.wave);
 
         const cmd = hex.input.map(keys);
         // Несколько тиков на кадр: фиксированный шаг физики.
@@ -280,7 +282,7 @@ fn drawScene(app: *App) void {
 }
 
 fn drawHud(app: *App) void {
-    rl.drawText("antokha  W/S fwd  A/D turn  Q/E strafe  1/2 gait  R reset", 20, 20, 16, c_text);
+    rl.drawText("antokha  W/S fwd  A/D turn  Q/E strafe  1-4 gait  R reset", 20, 20, 16, c_text);
     rl.drawText("RMB drag: camera   wheel: zoom", 20, 42, 14, Color{ .r = 150, .g = 150, .b = 155, .a = 255 });
 
     for (app.sliders) |s| s.draw();
