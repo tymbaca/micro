@@ -1,8 +1,9 @@
 const std = @import("std");
 const hex = @import("hexapod");
-const sim = @import("sim.zig");
-const World = sim.world.World;
-const ImuModel = sim.imu_model.ImuModel;
+const world_mod = @import("world.zig");
+const imu_mod = @import("imu_model.zig");
+const World = world_mod.World;
+const ImuModel = imu_mod.ImuModel;
 
 /// Симуляция: физический мир + робот + синтетический IMU.
 /// Робот (`hex.Hexapod`) про мир не знает. Здесь мы его шагаем,
@@ -112,7 +113,7 @@ pub const Simulator = struct {
 
 fn imuRead(ctx: ?*anyopaque) hex.ports.imu.ImuSample {
     const s: *Simulator = @ptrCast(@alignCast(ctx.?));
-    return s.imu.sample(s.world, sim.world.physics_dt);
+    return s.imu.sample(s.world, world_mod.physics_dt);
 }
 
 test "simulator steps and stands" {
@@ -121,7 +122,7 @@ test "simulator steps and stands" {
     try simu.init(allocator, hex.config.default());
     defer simu.deinit();
 
-    for (0..240) |_| simu.step(sim.world.physics_dt, .{});
+    for (0..240) |_| simu.step(world_mod.physics_dt, .{});
     try std.testing.expect(simu.bodyPos().z > 0.05);
     try std.testing.expect(std.math.isFinite(simu.telemetry().targets[0]));
 }

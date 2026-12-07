@@ -2,9 +2,9 @@ const std = @import("std");
 const rl = @import("raylib");
 const hex = @import("hexapod");
 
-const sim = @import("sim.zig");
+const sim = @import("simulation");
 const Simulator = sim.simulator.Simulator;
-const ui = @import("ui.zig");
+const ui = sim.ui;
 
 const Color = rl.Color;
 const c_bg = Color{ .r = 18, .g = 20, .b = 26, .a = 255 };

@@ -1,7 +1,9 @@
 const std = @import("std");
 const hex = @import("hexapod");
-const sim = @import("sim.zig");
-const Simulator = sim.simulator.Simulator;
+const world_mod = @import("world.zig");
+const servo_model = @import("servo_model.zig");
+const simulator_mod = @import("simulator.zig");
+const Simulator = simulator_mod.Simulator;
 
 pub const Summary = struct {
     drift: f32 = 0,
@@ -31,7 +33,7 @@ pub fn run(
 
     try out.appendSlice(allocator, "t,x,y,z,roll,pitch,yaw,support,saturated,current\n");
 
-    const dt = sim.world.physics_dt;
+    const dt = world_mod.physics_dt;
     const steps: usize = @intFromFloat(seconds / dt);
     var max_sat: f32 = 0;
     var max_current: f32 = 0;
@@ -50,7 +52,7 @@ pub fn run(
         var current: f32 = 0;
         for (0..hex.config.SERVO_COUNT) |j| {
             if (tel.clamped[j]) sat += 1;
-            current += sim.servo_model.current(cfg.servo, hx.motorTorque(j));
+            current += servo_model.current(cfg.servo, hx.motorTorque(j));
         }
         const ratio: f32 = @as(f32, @floatFromInt(sat)) / 18.0;
         if (ratio > max_sat) max_sat = ratio;

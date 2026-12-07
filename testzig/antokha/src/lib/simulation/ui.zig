@@ -28,7 +28,7 @@ pub fn orbitPosition(target: Vec3f, yaw: f32, pitch: f32, dist: f32) Vec3f {
 
 test "orbit stays on a circle and turns one way" {
     const target = Vec3f{ .x = 0.1, .y = -0.2, .z = 0.05 };
-    var prev_angle: f32 = std.math.atan2(0, 1);
+    var prev_angle: f32 = 0;
     var yaw: f32 = 0;
     var step: usize = 0;
     while (step < 40) : (step += 1) {

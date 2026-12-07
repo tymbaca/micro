@@ -7,6 +7,7 @@ pub const world = @import("world.zig");
 pub const imu_model = @import("imu_model.zig");
 pub const simulator = @import("simulator.zig");
 pub const record = @import("record.zig");
+pub const ui = @import("ui.zig");
 
 comptime {
     _ = servo_model;
@@ -14,6 +15,7 @@ comptime {
     _ = imu_model;
     _ = simulator;
     _ = record;
+    _ = ui;
 }
 
 test "box3d header is reachable" {

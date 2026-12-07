@@ -72,8 +72,9 @@ pub fn build(b: *std.Build) void {
 
     const raylib_dep = b.dependency("raylib_zig", .{ .target = target, .optimize = optimize });
 
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/sim/main.zig"),
+    // Симуляция: мир, физика, IMU, запись, отрисовка.
+    const simulation = b.createModule(.{
+        .root_source_file = b.path("src/lib/simulation/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -81,14 +82,26 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib_dep.module("raylib") },
         },
     });
-    attachBox3d(b, exe_mod, target, optimize);
+    attachBox3d(b, simulation, target, optimize);
 
-    const exe = b.addExecutable(.{ .name = "simulation", .root_module = exe_mod });
+    const exe = b.addExecutable(.{
+        .name = "simulation",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main_simulation.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "hexapod", .module = core },
+                .{ .name = "simulation", .module = simulation },
+                .{ .name = "raylib", .module = raylib_dep.module("raylib") },
+            },
+        }),
+    });
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
-    const run_step = b.step("run", "Запустить симуляцию");
+    const run_step = b.step("simulation", "Собрать и запустить симуляцию");
     run_step.dependOn(&run_cmd.step);
 
     const selftest_cmd = b.addRunArtifact(exe);
@@ -97,19 +110,9 @@ pub fn build(b: *std.Build) void {
     selftest_step.dependOn(&selftest_cmd.step);
 
     const core_tests = b.addRunArtifact(b.addTest(.{ .root_module = core }));
-    const test_step = b.step("test", "Юнит-тесты ядра и симуляции");
+    const sim_tests = b.addRunArtifact(b.addTest(.{ .root_module = simulation }));
+    const test_step = b.step("test", "Тесты робота и симуляции");
     test_step.dependOn(&core_tests.step);
-
-    const sim_mod = b.createModule(.{
-        .root_source_file = b.path("src/sim/sim.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "hexapod", .module = core },
-        },
-    });
-    attachBox3d(b, sim_mod, target, optimize);
-    const sim_tests = b.addRunArtifact(b.addTest(.{ .root_module = sim_mod }));
     test_step.dependOn(&sim_tests.step);
 }
 

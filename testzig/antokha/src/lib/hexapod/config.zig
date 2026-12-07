@@ -44,7 +44,7 @@ pub const Limits = struct {
 
 /// Пределы по типам сочленений: yaw, pitch, knee (абсолютные углы IK).
 /// Колено в минусе: так оно складывается в рабочую позу.
-pub const default_limits = [3]Limits{
+pub const default_limits = [_]Limits{
     .{ .angle_min = -1.20, .angle_max = 1.20 },
     .{ .angle_min = -1.40, .angle_max = 1.40 },
     .{ .angle_min = -2.20, .angle_max = -0.20 },
