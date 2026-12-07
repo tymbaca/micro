@@ -200,8 +200,8 @@ pub fn main(init: std.process.Init.Minimal) void {
         const mouse_down = rl.isMouseButtonDown(.left);
         if (rl.isMouseButtonDown(.right)) {
             const d = rl.getMouseDelta();
-            app.cam_yaw = ui.wrapAngle(app.cam_yaw + d.x * 0.008);
-            app.cam_pitch = std.math.clamp(app.cam_pitch + d.y * 0.008, 0.15, 1.40);
+            app.cam_yaw = ui.wrapAngle(app.cam_yaw - d.x * 0.005);
+            app.cam_pitch = std.math.clamp(app.cam_pitch + d.y * 0.005, 0.15, 1.40);
         }
         app.cam_dist = std.math.clamp(app.cam_dist - rl.getMouseWheelMove() * 0.03, 0.2, 1.5);
 
