@@ -98,10 +98,10 @@ const App = struct {
             .{ .label = labels[3], .min = 0.020, .max = 0.150, .value = &self.cfg.mass.body, .rect = .{ .x = x, .y = y + 102, .w = w, .h = 18 } },
             .{ .label = labels[4], .min = 0.000, .max = 0.250, .value = &self.cfg.mass.battery, .rect = .{ .x = x, .y = y + 136, .w = w, .h = 18 } },
             .{ .label = labels[5], .min = 0.050, .max = 0.600, .value = &self.cfg.servo.stall_torque, .rect = .{ .x = x, .y = y + 170, .w = w, .h = 18 } },
-            .{ .label = labels[6], .min = 0.040, .max = 0.090, .value = &self.world.stand, .rect = .{ .x = x, .y = y + 204, .w = w, .h = 18 } },
-            .{ .label = labels[7], .min = 0.005, .max = 0.060, .value = &self.robot.gait.params.stride, .rect = .{ .x = x, .y = y + 238, .w = w, .h = 18 } },
+            .{ .label = labels[6], .min = 0.040, .max = 0.090, .value = &self.robot.gait.params.stand, .rect = .{ .x = x, .y = y + 204, .w = w, .h = 18 } },
+            .{ .label = labels[7], .min = 0.020, .max = 0.120, .value = &self.robot.gait.params.step_len, .rect = .{ .x = x, .y = y + 238, .w = w, .h = 18 } },
             .{ .label = labels[8], .min = 0.200, .max = 1.500, .value = &self.robot.gait.params.cycle_s, .rect = .{ .x = x, .y = y + 272, .w = w, .h = 18 } },
-            .{ .label = labels[9], .min = 0.000, .max = 0.040, .value = &self.robot.gait.params.lift, .rect = .{ .x = x, .y = y + 306, .w = w, .h = 18 } },
+            .{ .label = labels[9], .min = 0.005, .max = 0.060, .value = &self.robot.gait.params.step_height, .rect = .{ .x = x, .y = y + 306, .w = w, .h = 18 } },
         };
         _ = &y;
     }

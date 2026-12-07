@@ -42,6 +42,14 @@ pub const Limits = struct {
     angle_max: f32 = 1.5708,
 };
 
+/// Пределы по типам сочленений: yaw, pitch, knee (абсолютные углы IK).
+/// Колено в минусе: так оно складывается в рабочую позу.
+pub const default_limits = [3]Limits{
+    .{ .angle_min = -1.20, .angle_max = 1.20 },
+    .{ .angle_min = -1.40, .angle_max = 1.40 },
+    .{ .angle_min = -2.20, .angle_max = -0.20 },
+};
+
 pub const LEG_COUNT = 6;
 pub const JOINTS_PER_LEG = 3;
 pub const SERVO_COUNT = LEG_COUNT * JOINTS_PER_LEG;
@@ -52,7 +60,7 @@ pub const Config = struct {
     legs: [LEG_COUNT]LegGeom = .{ .{}, .{}, .{}, .{}, .{}, .{} },
     mass: Masses = .{},
     servo: ServoSpec = .{},
-    limits: Limits = .{},
+    limits: [3]Limits = default_limits,
     /// channels[leg][joint] — канал на своей плате.
     channels: [LEG_COUNT][JOINTS_PER_LEG]u8 = .{
         .{ 0, 1, 2 },

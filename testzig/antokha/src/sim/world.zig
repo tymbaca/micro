@@ -162,7 +162,11 @@ pub const World = struct {
     /// Углы IK, при которых лапы стоят на земле под корпусом.
     fn computeStanding(self: *const World) [config.SERVO_COUNT]f32 {
         var out: [config.SERVO_COUNT]f32 = @splat(0);
-        const wide = config.Limits{ .angle_min = -3.0, .angle_max = 3.0 };
+        const wide = [3]config.Limits{
+            .{ .angle_min = -3.0, .angle_max = 3.0 },
+            .{ .angle_min = -3.0, .angle_max = 3.0 },
+            .{ .angle_min = -3.0, .angle_max = 3.0 },
+        };
         const attach = body_mod.attachPoints(self.cfg.body_radius);
         const pose = body_mod.Pose{ .pos = .{ .z = body_height } };
         for (0..6) |i| {

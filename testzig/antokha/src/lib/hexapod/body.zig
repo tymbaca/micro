@@ -59,6 +59,11 @@ pub fn legToLocal(pose: Pose, attach: AttachPoint, world: vec.Vec3) vec.Vec3 {
     return toLocal(pose, world).sub(attach.local).rotateZ(-attach.yaw);
 }
 
+/// Точка в системе корпуса -> система конкретной ноги.
+pub fn bodyToLeg(attach: AttachPoint, p_body: vec.Vec3) vec.Vec3 {
+    return p_body.sub(attach.local).rotateZ(-attach.yaw);
+}
+
 test "identity pose keeps coordinates" {
     const p = Pose{};
     const w = toWorld(p, .{ .x = 1, .y = 2, .z = 3 });

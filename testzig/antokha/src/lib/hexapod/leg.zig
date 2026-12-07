@@ -15,7 +15,7 @@ pub const Result = struct {
 
 pub const Leg = struct {
     geom: config.LegGeom = .{},
-    limits: config.Limits = .{},
+    limits: [3]config.Limits = config.default_limits,
 
     /// Точка лапы в системе ноги: начало в оси coxa, +X вдоль coxa, +Z вверх.
     pub fn forward(self: Leg, q: Joints) vec.Vec3 {
@@ -49,12 +49,13 @@ pub const Leg = struct {
         const pitch = std.math.atan2(target.z, u) + std.math.acos(cos_alpha);
         const knee = -(std.math.pi - gamma);
 
-        const pitch_c = std.math.clamp(pitch, self.limits.angle_min, self.limits.angle_max);
-        const knee_c = std.math.clamp(knee, self.limits.angle_min, self.limits.angle_max);
-        if (pitch_c != pitch or knee_c != knee) clamped = true;
+        const yaw_c = std.math.clamp(yaw, self.limits[0].angle_min, self.limits[0].angle_max);
+        const pitch_c = std.math.clamp(pitch, self.limits[1].angle_min, self.limits[1].angle_max);
+        const knee_c = std.math.clamp(knee, self.limits[2].angle_min, self.limits[2].angle_max);
+        if (pitch_c != pitch or knee_c != knee or yaw_c != yaw) clamped = true;
 
         return .{
-            .joints = .{ .yaw = yaw, .pitch = pitch_c, .knee = knee_c },
+            .joints = .{ .yaw = yaw_c, .pitch = pitch_c, .knee = knee_c },
             .clamped = clamped,
         };
     }

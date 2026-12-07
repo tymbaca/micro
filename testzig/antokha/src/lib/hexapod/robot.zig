@@ -46,7 +46,7 @@ pub const Robot = struct {
             .legs = undefined,
             .channels = undefined,
             .controller = controller_mod.Controller.init(.{}),
-            .gait = gait_mod.Gait.init(.{}),
+            .gait = gait_mod.Gait.init(.{}, body.attachPoints(cfg.body_radius)),
             .bus = bus,
             .imu_port = imu_port,
             .clock = clock,
@@ -55,9 +55,10 @@ pub const Robot = struct {
             r.legs[i] = .{ .geom = cfg.legs[i], .limits = cfg.limits };
         }
         for (0..config.SERVO_COUNT) |i| {
+            const lim = cfg.limits[i % 3];
             r.channels[i] = .{
-                .angle_min = cfg.limits.angle_min,
-                .angle_max = cfg.limits.angle_max,
+                .angle_min = lim.angle_min,
+                .angle_max = lim.angle_max,
                 .deadband = cfg.servo.deadband,
             };
         }
@@ -66,7 +67,7 @@ pub const Robot = struct {
 
     pub fn reset(self: *Robot) void {
         self.controller = controller_mod.Controller.init(.{});
-        self.gait = gait_mod.Gait.init(self.gait.params);
+        self.gait = gait_mod.Gait.init(self.gait.params, self.attach);
         self.tel = .{};
     }
 
@@ -74,18 +75,19 @@ pub const Robot = struct {
         self.controller.update(dt, cmd);
         const pose = self.controller.pose();
 
-        const feet = self.gait.update(dt, pose, .{
+        const feet = self.gait.update(dt, .{
             .x = self.controller.cmd.vx,
             .y = self.controller.cmd.vy,
-        }, self.controller.cmd.omega, self.attach, 0);
+        }, self.controller.cmd.omega, self.attach);
 
         for (0..6) |li| {
-            const p_leg = body.legToLocal(pose, self.attach[li], feet[li].target);
+            const p_leg = body.bodyToLeg(self.attach[li], feet[li].target);
             const res = self.legs[li].inverse(p_leg);
             const angles = [3]f32{ res.joints.yaw, res.joints.pitch, res.joints.knee };
             for (0..3) |ji| {
                 const idx = config.Config.servoIndex(li, ji);
-                const a = std.math.clamp(angles[ji], self.cfg.limits.angle_min, self.cfg.limits.angle_max);
+                const lim = self.cfg.limits[ji];
+                const a = std.math.clamp(angles[ji], lim.angle_min, lim.angle_max);
                 self.tel.targets[idx] = a;
                 self.tel.clamped[idx] = res.clamped or a != angles[ji];
             }
@@ -93,7 +95,7 @@ pub const Robot = struct {
 
         self.tel.pose = pose;
         self.tel.gait_phase = self.gait.phase;
-        self.tel.support = self.gait.supportPolygon();
+        self.tel.support = self.gait.supportPolygon(feet, pose);
         self.tel.imu = self.imu_port.read();
         if (self.tel.imu.valid) {
             const a = self.tel.imu.accel;

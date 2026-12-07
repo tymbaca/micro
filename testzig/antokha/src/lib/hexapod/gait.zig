@@ -2,260 +2,282 @@ const std = @import("std");
 const vec = @import("vec.zig");
 const body = @import("body.zig");
 
-pub const Policy = enum {
-    /// Две группы по три ноги.
-    tripod,
-    /// По одной ноге в переносе, фронт-тыл по кругу.
-    ripple,
+// Походка портирована с forgevolt/Hexapod (MIT): GaitEngine/Gaits.
+// Ключевое отличие от наивной реализации — лапы считаются в СИСТЕМЕ КОРПУСА,
+// а не в мире. Шаг = ±полшага от нейтрали, поэтому нога никогда не выходит
+// из рабочей зоны, даже если физический корпус отстаёт от команды.
+
+pub const Policy = enum { tripod, tetrapod, ripple, wave };
+
+pub const Config = struct {
+    /// Доля цикла, которую нога в воздухе.
+    swing: f32,
+    /// Стартовые фазы ног (0..1).
+    offsets: [6]f32,
+    /// Доля от максимальной скорости, которую тянет эта походка.
+    speed_limit: f32,
 };
+
+pub const tripod = Config{
+    .swing = 0.5,
+    .offsets = .{ 0.0, 0.5, 0.0, 0.5, 0.0, 0.5 },
+    .speed_limit = 1.0,
+};
+pub const tetrapod = Config{
+    .swing = 1.0 / 3.0,
+    .offsets = .{ 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 0.0 },
+    .speed_limit = 0.7,
+};
+pub const ripple = Config{
+    .swing = 0.32,
+    .offsets = .{ 0.0, 2.0 / 6.0, 4.0 / 6.0, 3.0 / 6.0, 5.0 / 6.0, 1.0 / 6.0 },
+    .speed_limit = 0.7,
+};
+pub const wave = Config{
+    .swing = 1.0 / 6.0,
+    .offsets = .{ 0.0, 1.0 / 6.0, 2.0 / 6.0, 3.0 / 6.0, 4.0 / 6.0, 5.0 / 6.0 },
+    .speed_limit = 0.5,
+};
+
+pub fn config(policy: Policy) Config {
+    return switch (policy) {
+        .tripod => tripod,
+        .tetrapod => tetrapod,
+        .ripple => ripple,
+        .wave => wave,
+    };
+}
 
 pub const Params = struct {
     /// Длительность полного цикла, с.
     cycle_s: f32 = 0.6,
-    /// Доля цикла, которую нога стоит на земле (для трипода).
-    duty: f32 = 0.5,
-    /// Полный ход лапы за цикл, м.
-    stride: f32 = 0.030,
-    /// Потолок шага, чтобы нога не вылетала из рабочей зоны.
-    stride_max: f32 = 0.045,
-    /// Высота подъёма лапы, м.
-    lift: f32 = 0.015,
+    /// Полный шаг за цикл, м.
+    step_len: f32 = 0.06,
+    /// Максимальная высота подъёма лапы, м.
+    step_height: f32 = 0.030,
+    /// Предельная скорость поворота, рад/с.
+    max_yaw_rate: f32 = 1.2,
     /// Насколько лапа вынесена от точки крепления в стойке, м.
     stand: f32 = 0.060,
-    /// Какая походка активна.
+    /// Высота корпуса над землёй, м.
+    height: f32 = 0.080,
+    /// Зазор под лапой в стойке, м (радиус сферы лапы).
+    foot_clearance: f32 = 0.003,
     policy: Policy = .tripod,
 };
 
 pub const FootCmd = struct {
+    /// Точка лапы в системе корпуса, м. z вниз отрицательный.
     target: vec.Vec3,
     swing: bool,
     phase: f32,
 };
 
 pub const Support = struct {
+    /// Мировые точки стоящих лап.
     points: [6]vec.Vec3 = @splat(.{}),
     count: u8 = 0,
 };
 
-const tripod_offset = [6]f32{ 0.0, 0.5, 0.0, 0.5, 0.0, 0.5 };
-const ripple_offset = [6]f32{ 0.0, 2.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0, 3.0 / 6.0, 5.0 / 6.0 };
-
-/// Сдвиг фазы ноги для выбранной походки.
-pub fn legOffset(policy: Policy, leg: usize) f32 {
-    return switch (policy) {
-        .tripod => tripod_offset[leg],
-        .ripple => ripple_offset[leg],
-    };
-}
-
-/// Доля цикла в стойке. Трипод держит три ноги разом, ripple — пять.
-pub fn effectiveDuty(params: Params) f32 {
-    return switch (params.policy) {
-        .tripod => params.duty,
-        .ripple => 5.0 / 6.0,
-    };
-}
-
 pub const Gait = struct {
     params: Params = .{},
     phase: f32 = 0,
-    ground_z: f32 = 0,
-    planted: [6]vec.Vec3 = @splat(.{}),
-    swing_from: [6]vec.Vec3 = @splat(.{}),
-    swing_to: [6]vec.Vec3 = @splat(.{}),
-    prev_phase: [6]f32 = @splat(0),
-    started: [6]bool = @splat(false),
+    /// Нейтральные точки лап в системе корпуса.
+    neutral: [6]vec.Vec3 = @splat(.{}),
 
-    pub fn init(params: Params) Gait {
-        return .{ .params = params };
+    pub fn init(params: Params, attach: [6]body.AttachPoint) Gait {
+        var g = Gait{ .params = params };
+        g.buildNeutral(attach);
+        return g;
+    }
+
+    fn buildNeutral(self: *Gait, attach: [6]body.AttachPoint) void {
+        for (0..6) |i| {
+            const a = attach[i].yaw;
+            self.neutral[i] = .{
+                .x = attach[i].local.x + @cos(a) * self.params.stand,
+                .y = attach[i].local.y + @sin(a) * self.params.stand,
+                .z = -(self.params.height - self.params.foot_clearance),
+            };
+        }
+    }
+
+    pub fn setParams(self: *Gait, params: Params, attach: [6]body.AttachPoint) void {
+        self.params = params;
+        self.buildNeutral(attach);
+    }
+
+    pub fn setPolicy(self: *Gait, policy: Policy) void {
+        if (self.params.policy == policy) return;
+        self.params.policy = policy;
     }
 
     fn frac(x: f32) f32 {
         return x - @floor(x);
     }
 
-    fn neutral(self: *const Gait, pose: body.Pose, attach: body.AttachPoint) vec.Vec3 {
-        const base = body.toWorld(pose, attach.local);
-        const a = pose.yaw + attach.yaw;
-        return .{
-            .x = base.x + @cos(a) * self.params.stand,
-            .y = base.y + @sin(a) * self.params.stand,
-            .z = self.ground_z,
-        };
+    /// Положение лапы в системе корпуса на фазе leg_phase.
+    /// Портировано из GenericWalkingGait::footPosition.
+    pub fn footPosition(
+        self: *const Gait,
+        leg: usize,
+        leg_phase: f32,
+        linear: vec.Vec3,
+        yaw: f32,
+    ) vec.Vec3 {
+        const cfg = config(self.params.policy);
+        const n = self.neutral[leg];
+
+        // Насколько робота просят двигаться: 0 стоит, 1 полный газ.
+        const lin_demand = linear.len() / @max(self.params.step_len, 1e-4);
+        const yaw_demand = @abs(yaw) / @max(self.params.max_yaw_rate * self.params.cycle_s, 1e-4);
+        const demand = @min(@max(lin_demand, yaw_demand), 1.0);
+
+        const lift = self.params.step_height * demand;
+
+        // Крайние точки шага: назад-в-положении стойки, вперёд-в-переносе.
+        const half_lin = linear.scale(0.5);
+        const start = rotateZ(n, -yaw * 0.5).sub(half_lin);
+        const end = rotateZ(n, yaw * 0.5).add(half_lin);
+        const ground_z = n.z;
+
+        if (leg_phase < cfg.swing) {
+            // Перенос: кубическая кривая с синусоидальным сглаживанием,
+            // высота подъёма масштабируется спросом.
+            var t = leg_phase / cfg.swing;
+            t = 0.5 * (1.0 - @cos(t * std.math.pi));
+            const control: f32 = lift * 1.333;
+            const p0 = start;
+            const p1 = vec.Vec3{ .x = start.x, .y = start.y, .z = start.z + control };
+            const p2 = vec.Vec3{ .x = end.x, .y = end.y, .z = end.z + control };
+            const p3 = end;
+            var out = bezier3(p0, p1, p2, p3, t);
+            out.z += ground_z;
+            return out;
+        }
+
+        // Стойка: лапа едет по земле линейно от конца шага назад к началу.
+        const t = (leg_phase - cfg.swing) / @max(1.0 - cfg.swing, 1e-4);
+        const p = lerp3(end, start, t);
+        return .{ .x = p.x, .y = p.y, .z = ground_z };
     }
 
+    /// cmd: скорость корпуса в м/с, yaw_rate в рад/с.
     pub fn update(
         self: *Gait,
         dt: f32,
-        pose: body.Pose,
-        cmd_xy: vec.Vec3,
-        omega: f32,
+        cmd: vec.Vec3,
+        yaw_rate: f32,
         attach: [6]body.AttachPoint,
-        ground_z: f32,
     ) [6]FootCmd {
-        self.ground_z = ground_z;
-        const cycle = @max(self.params.cycle_s, 1e-3);
+        const cfg = config(self.params.policy);
+        _ = attach;
+
+        const cycle = @max(self.params.cycle_s, 0.05);
         self.phase = frac(self.phase + @max(dt, 0) / cycle);
 
-        const travel = cmd_xy.len();
-        var dir = vec.Vec3{};
-        if (travel > 1e-3) dir = cmd_xy.scale(1.0 / travel);
+        // Скорости переводим в перемещение за цикл.
+        var linear = cmd.scale(cycle);
+        const max_lin = self.params.step_len * cfg.speed_limit;
+        if (linear.len() > max_lin) linear = linear.scale(max_lin / linear.len());
+        var yaw = yaw_rate * cycle;
+        const max_yaw = self.params.max_yaw_rate * cycle;
+        yaw = std.math.clamp(yaw, -max_yaw, max_yaw);
 
         var out: [6]FootCmd = undefined;
         for (0..6) |i| {
-            const lp = frac(self.phase + legOffset(self.params.policy, i));
-            const duty = effectiveDuty(self.params);
-            const swing = lp >= duty;
-            const np = self.neutral(pose, attach[i]);
-
-            const r0 = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y };
-            const r = r0.rotateZ(pose.yaw);
-            const v_leg = cmd_xy.add(.{ .x = -omega * r.y, .y = omega * r.x });
-            const speed_leg = v_leg.len();
-
-            if (!self.started[i]) {
-                self.planted[i] = np;
-                self.started[i] = true;
-                self.prev_phase[i] = lp;
-            }
-
-            if (swing and self.prev_phase[i] < duty) {
-                self.swing_from[i] = self.planted[i];
-                var d = dir;
-                if (speed_leg > 1e-3) d = v_leg.scale(1.0 / speed_leg);
-                if (d.len() < 1e-3) {
-                    const a = pose.yaw + attach[i].yaw;
-                    d = .{ .x = @cos(a), .y = @sin(a), .z = 0 };
-                }
-                // Шаг подстраивается под команду: за одну стойку корпус уедет
-                // на v * duty * cycle, значит лапу надо поставить на половину
-                // этого пути вперёд, иначе нога упрётся в предел зоны.
-                const step = if (speed_leg > 1e-3)
-                    std.math.clamp(speed_leg * duty * cycle, 0.003, self.params.stride_max)
-                else
-                    self.params.stride;
-                self.swing_to[i] = np.add(d.scale(step * 0.5));
-                self.swing_to[i].z = ground_z;
-            }
-
-            if (swing) {
-                const span = @max(1.0 - duty, 1e-3);
-                const t = std.math.clamp((lp - duty) / span, 0, 1);
-                const p = self.swing_from[i].add(self.swing_to[i].sub(self.swing_from[i]).scale(t));
-                out[i] = .{
-                    .target = .{
-                        .x = p.x,
-                        .y = p.y,
-                        .z = ground_z + self.params.lift * @sin(std.math.pi * t),
-                    },
-                    .swing = true,
-                    .phase = lp,
-                };
-            } else {
-                if (!swing and self.prev_phase[i] >= duty) {
-                    self.planted[i] = self.swing_to[i];
-                }
-                out[i] = .{
-                    .target = self.planted[i],
-                    .swing = false,
-                    .phase = lp,
-                };
-            }
-            self.prev_phase[i] = lp;
+            const lp = frac(self.phase + cfg.offsets[i]);
+            out[i] = .{
+                .target = self.footPosition(i, lp, linear, yaw),
+                .swing = lp < cfg.swing,
+                .phase = lp,
+            };
         }
         return out;
     }
 
-    /// Переключить походку на ходу: фаза сохраняется, ноги переносятся заново.
-    pub fn setPolicy(self: *Gait, policy: Policy) void {
-        if (self.params.policy == policy) return;
-        self.params.policy = policy;
-        self.started = @splat(false);
-    }
-
-    pub fn supportPolygon(self: *const Gait) Support {
+    /// Полигон опоры в мировых координатах.
+    pub fn supportPolygon(self: *const Gait, feet: [6]FootCmd, pose: body.Pose) Support {
+        const cfg = config(self.params.policy);
         var s = Support{};
         for (0..6) |i| {
-            if (self.started[i] and self.prev_phase[i] < effectiveDuty(self.params)) {
-                s.points[s.count] = self.planted[i];
+            if (!feet[i].swing) {
+                s.points[s.count] = body.toWorld(pose, feet[i].target);
                 s.count += 1;
             }
         }
+        _ = cfg;
         return s;
     }
 };
+
+fn rotateZ(v: vec.Vec3, angle: f32) vec.Vec3 {
+    return v.rotateZ(angle);
+}
+
+fn lerp3(a: vec.Vec3, b: vec.Vec3, t: f32) vec.Vec3 {
+    return a.add(b.sub(a).scale(t));
+}
+
+fn bezier3(p0: vec.Vec3, p1: vec.Vec3, p2: vec.Vec3, p3: vec.Vec3, t: f32) vec.Vec3 {
+    const u = 1.0 - t;
+    const w0 = u * u * u;
+    const w1 = 3.0 * u * u * t;
+    const w2 = 3.0 * u * t * t;
+    const w3 = t * t * t;
+    return p0.scale(w0).add(p1.scale(w1)).add(p2.scale(w2)).add(p3.scale(w3));
+}
 
 fn testAttach() [6]body.AttachPoint {
     return body.attachPoints(0.055);
 }
 
-test "tripod groups are out of phase" {
-    var g = Gait.init(.{});
-    _ = g.update(0.0, .{}, .{}, 0, testAttach(), 0);
-    const a_swing = g.prev_phase[0] >= g.params.duty or g.prev_phase[2] >= g.params.duty or g.prev_phase[4] >= g.params.duty;
-    const b_swing = g.prev_phase[1] >= g.params.duty or g.prev_phase[3] >= g.params.duty or g.prev_phase[5] >= g.params.duty;
-    try std.testing.expect(a_swing != b_swing);
-}
-
-test "stance fraction matches duty" {
-    var g = Gait.init(.{});
-    var stance: f32 = 0;
-    const steps = 1000;
-    for (0..steps) |_| {
-        const c = g.update(0.0006, .{}, .{}, 0, testAttach(), 0);
-        for (c) |x| {
-            if (!x.swing) stance += 1;
-        }
-    }
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), stance / @as(f32, steps * 6), 0.02);
-}
-
-test "swing foot rises above ground and returns" {
-    var g = Gait.init(.{});
-    var max_z: f32 = -1e9;
+test "lift scales with demand" {
+    var g = Gait.init(.{}, testAttach());
+    var max_idle: f32 = -1e9;
+    var max_full: f32 = -1e9;
     for (0..200) |_| {
-        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
-        max_z = @max(max_z, c[0].target.z);
+        const idle = g.update(0.003, .{}, 0, testAttach());
+        for (idle) |c| max_idle = @max(max_idle, c.target.z);
+        const full = g.update(0.003, .{ .x = 0.15 }, 0, testAttach());
+        for (full) |c| max_full = @max(max_full, c.target.z);
     }
-    try std.testing.expect(max_z > 0.010);
-    try std.testing.expect(max_z < 0.020);
+    // в покое лапы не отрываются, на полном ходу отрываются заметно
+    try std.testing.expect(max_idle - g.neutral[0].z < 0.005);
+    try std.testing.expect(max_full - g.neutral[0].z > 0.02);
 }
 
-test "stance feet do not move" {
-    var g = Gait.init(.{});
-    var start: vec.Vec3 = .{};
-    var seen = false;
+test "step endpoints straddle neutral" {
+    var g = Gait.init(.{}, testAttach());
+    var front: f32 = -1e9;
+    var back: f32 = 1e9;
     for (0..200) |_| {
-        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
-        if (!c[0].swing) {
-            if (!seen) {
-                start = c[0].target;
-                seen = true;
-            } else {
-                try std.testing.expectApproxEqAbs(start.x, c[0].target.x, 1e-5);
-                try std.testing.expectApproxEqAbs(start.y, c[0].target.y, 1e-5);
-            }
-        }
+        const c = g.update(0.003, .{ .x = 0.1 }, 0, testAttach());
+        front = @max(front, c[0].target.x);
+        back = @min(back, c[0].target.x);
     }
+    try std.testing.expect(front > g.neutral[0].x);
+    try std.testing.expect(back < g.neutral[0].x);
+    // полный размах не больше шага плюс запас
+    try std.testing.expect(front - back < 0.16);
 }
 
-test "foot does not teleport across the phase wrap" {
-    var g = Gait.init(.{});
-    var prev = g.update(0.0, .{}, .{}, 0, testAttach(), 0)[0].target;
-    var worst: f32 = 0;
-    for (0..2000) |_| {
-        const t = g.update(0.001, .{}, .{}, 0, testAttach(), 0)[0].target;
-        worst = @max(worst, t.sub(prev).len());
-        prev = t;
+test "tripod keeps three legs planted" {
+    var g = Gait.init(.{}, testAttach());
+    for (0..20) |_| _ = g.update(0.003, .{ .x = 0.1 }, 0, testAttach());
+    var planted: u8 = 0;
+    const c = g.update(0.003, .{ .x = 0.1 }, 0, testAttach());
+    for (c) |x| {
+        if (!x.swing) planted += 1;
     }
-    try std.testing.expect(worst < 0.02);
+    try std.testing.expectEqual(@as(u8, 3), planted);
 }
 
-test "ripple swings exactly one leg at a time" {
-    var g = Gait.init(.{ .policy = .ripple });
+test "ripple swings at most one leg" {
+    var g = Gait.init(.{ .policy = .ripple }, testAttach());
     var worst: u8 = 0;
     for (0..600) |_| {
-        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
+        const c = g.update(0.003, .{ .x = 0.1 }, 0, testAttach());
         var n: u8 = 0;
         for (c) |x| {
             if (x.swing) n += 1;
@@ -263,26 +285,4 @@ test "ripple swings exactly one leg at a time" {
         worst = @max(worst, n);
     }
     try std.testing.expect(worst == 1);
-}
-
-test "ripple keeps five legs planted" {
-    var g = Gait.init(.{ .policy = .ripple });
-    for (0..20) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
-    try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
-}
-
-test "switching policy keeps the phase" {
-    var g = Gait.init(.{});
-    for (0..30) |_| _ = g.update(0.01, .{}, .{}, 0, testAttach(), 0);
-    const phase = g.phase;
-    g.setPolicy(.ripple);
-    try std.testing.expectApproxEqAbs(phase, g.phase, 1e-6);
-    for (0..20) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
-    try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
-}
-
-test "support polygon counts stance legs" {
-    var g = Gait.init(.{});
-    for (0..10) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
-    try std.testing.expectEqual(@as(u8, 3), g.supportPolygon().count);
 }
