@@ -122,6 +122,9 @@ test "walking forward does not fall and makes some headway" {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(std.testing.allocator);
     const summary = try run(std.testing.allocator, hex.config.default(), 2.0, .{ .vx = 0.1 }, &buf);
+    std.debug.print("walk: drift={d:.3} sat={d:.2} cur={d:.2} fell={}\n", .{
+        summary.drift, summary.max_saturation, summary.max_current, summary.fell,
+    });
     try std.testing.expect(!summary.fell);
     try std.testing.expect(summary.drift > 0.01);
 }

@@ -158,8 +158,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         };
         if (rl.isKeyPressed(.r)) {
             app.robot.reset();
-            app.world.setTargets(&app.world.standingTargets(0.003));
-            app.world.warmup(120);
+            app.world.setTargets(&app.world.standingTargets());
         }
         if (rl.isKeyPressed(.one)) app.robot.gait.setPolicy(.tripod);
         if (rl.isKeyPressed(.two)) app.robot.gait.setPolicy(.ripple);

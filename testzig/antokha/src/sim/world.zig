@@ -12,8 +12,17 @@ pub const body_height: f32 = 0.080;
 pub const default_stand: f32 = 0.06;
 pub const physics_dt: f32 = 1.0 / 240.0;
 pub const substeps: c_int = 16;
-/// box3d сообщает угол сочленения вдвое больше фактического поворота тела.
-pub const angle_scale: f32 = 1.0;
+
+/// Знак перевода угла IK в физический поворот сочленения.
+/// yaw — вокруг +Z, pitch и knee — вокруг +Y (положительный вращает вниз).
+const joint_sign = [3]f32{ 1.0, -1.0, -1.0 };
+
+/// Лимиты дельты вокруг стойки. Обязаны включать ноль — этого требует box3d.
+pub const default_delta_limits = [3]config.Limits{
+    .{ .angle_min = -0.9, .angle_max = 0.9 },
+    .{ .angle_min = -0.7, .angle_max = 0.7 },
+    .{ .angle_min = -0.9, .angle_max = 0.9 },
+};
 
 const LegBodies = struct {
     coxa: b3.b3BodyId,
@@ -27,15 +36,15 @@ const LegBodies = struct {
 pub const World = struct {
     world_id: b3.b3WorldId,
     cfg: config.Config,
-    /// Вынос лапы от точки крепления в стойке, м.
     stand: f32 = default_stand,
     body_id: b3.b3BodyId,
     ground_id: b3.b3BodyId,
     legs: [6]LegBodies,
     joints: [config.SERVO_COUNT]b3.b3JointId,
-    sign: [config.SERVO_COUNT]f32,
+    /// Углы IK в стойке: ноль сочленения определён здесь.
+    standing: [config.SERVO_COUNT]f32 = @splat(0),
+    /// Цели в конвенции IK (абсолютные углы ноги).
     targets: [config.SERVO_COUNT]f32 = @splat(0),
-    /// Последние углы, которые реально ушли в моторы.
     applied: [config.SERVO_COUNT]f32 = @splat(std.math.nan(f32)),
     torques: [config.SERVO_COUNT]f32 = @splat(0),
     stall_override: [config.SERVO_COUNT]?f32 = @splat(null),
@@ -52,33 +61,83 @@ pub const World = struct {
             .ground_id = undefined,
             .legs = undefined,
             .joints = undefined,
-            .sign = undefined,
         };
 
+        self.standing = self.computeStanding();
+        self.targets = self.standing;
+
         self.ground_id = makeGround(world_id);
-        self.body_id = makeBody(world_id, b3.b3_dynamicBody, .{ .x = 0, .y = 0, .z = body_height }, 0);
-        addCapsule(self.body_id, .{ .x = -0.045 }, .{ .x = 0.045 }, 0.03, cfg.mass.body);
+        self.body_id = makeBody(world_id, b3.b3_dynamicBody, .{ .x = 0, .y = 0, .z = body_height }, .identity());
+        addCapsule(
+            self.body_id,
+            .{ .x = -0.045 },
+            .{ .x = 0.045 },
+            0.03,
+            cfg.mass.body + cfg.mass.battery + cfg.mass.electronics,
+        );
 
         const attach = body_mod.attachPoints(cfg.body_radius);
         for (0..6) |i| {
             const g = cfg.legs[i];
-            const yaw = attach[i].yaw;
-            const dir = vec.Vec3{ .x = @cos(yaw), .y = @sin(yaw) };
-            const base = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y, .z = body_height };
+            const yaw_total = attach[i].yaw + self.standing[i * 3 + 0];
+            const a_pitch = self.standing[i * 3 + 1] * joint_sign[1];
+            const a_knee = self.standing[i * 3 + 2] * joint_sign[2];
 
-            const coxa = makeBody(world_id, b3.b3_dynamicBody, base, yaw);
+            const qz = vec.Quat.fromAxisAngle(.{ .z = 1 }, yaw_total);
+            const q_coxa = qz;
+            const q_femur = qz.mul(vec.Quat.fromAxisAngle(.{ .y = 1 }, a_pitch));
+            const q_tibia = qz.mul(vec.Quat.fromAxisAngle(.{ .y = 1 }, a_pitch + a_knee));
+
+            const base = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y, .z = body_height };
+            const coxa_tip = base.add(q_coxa.rotateVec(.{ .x = g.coxa }));
+            const femur_tip = coxa_tip.add(q_femur.rotateVec(.{ .x = g.femur }));
+
+            const coxa = makeBody(world_id, b3.b3_dynamicBody, base, q_coxa);
             addCapsule(coxa, .{}, .{ .x = g.coxa }, 0.006, cfg.mass.link_coxa);
 
-            const femur = makeBody(world_id, b3.b3_dynamicBody, base.add(dir.scale(g.coxa)), yaw);
+            const femur = makeBody(world_id, b3.b3_dynamicBody, coxa_tip, q_femur);
             addCapsule(femur, .{}, .{ .x = g.femur }, 0.006, cfg.mass.link_femur);
 
-            const tibia = makeBody(world_id, b3.b3_dynamicBody, base.add(dir.scale(g.coxa + g.femur)), yaw);
+            const tibia = makeBody(world_id, b3.b3_dynamicBody, femur_tip, q_tibia);
             addCapsule(tibia, .{}, .{ .x = g.tibia }, 0.005, cfg.mass.link_tibia);
             addSphere(tibia, .{ .x = g.tibia }, g.foot_radius, cfg.mass.foot);
 
-            const jc = makeJoint(world_id, self.body_id, coxa, .{ .x = attach[i].local.x, .y = attach[i].local.y, .z = 0 }, .{}, 0, -yaw, cfg);
-            const jf = makeJoint(world_id, coxa, femur, .{ .x = g.coxa }, .{}, -std.math.pi / 2.0, 0, cfg);
-            const jt = makeJoint(world_id, femur, tibia, .{ .x = g.femur }, .{}, -std.math.pi / 2.0, 0, cfg);
+            const qx = vec.Quat.fromAxisAngle(.{ .x = 1 }, -std.math.pi / 2.0);
+
+            const jc = makeJoint(
+                world_id,
+                self.body_id,
+                coxa,
+                .{ .x = attach[i].local.x, .y = attach[i].local.y, .z = 0 },
+                .{},
+                .identity(),
+                vec.Quat.fromAxisAngle(.{ .z = 1 }, -yaw_total),
+                0,
+                cfg,
+            );
+            const jf = makeJoint(
+                world_id,
+                coxa,
+                femur,
+                .{ .x = g.coxa },
+                .{},
+                qx,
+                vec.Quat.fromAxisAngle(.{ .y = 1 }, -a_pitch).mul(qx),
+                1,
+                cfg,
+            );
+            const jt = makeJoint(
+                world_id,
+                femur,
+                tibia,
+                .{ .x = g.femur },
+                .{},
+                vec.Quat.fromAxisAngle(.{ .y = 1 }, -a_pitch).mul(qx),
+                vec.Quat.fromAxisAngle(.{ .y = 1 }, -(a_pitch + a_knee)).mul(qx),
+                2,
+                cfg,
+            );
+
             self.legs[i] = .{
                 .coxa = coxa,
                 .femur = femur,
@@ -90,13 +149,8 @@ pub const World = struct {
             self.joints[i * 3 + 0] = jc;
             self.joints[i * 3 + 1] = jf;
             self.joints[i * 3 + 2] = jt;
-            self.sign[i * 3 + 0] = 1;
-            self.sign[i * 3 + 1] = -1;
-            self.sign[i * 3 + 2] = -1;
         }
 
-        self.targets = self.standingTargets(0.003);
-        self.warmup(180);
         return self;
     }
 
@@ -106,8 +160,9 @@ pub const World = struct {
     }
 
     /// Углы IK, при которых лапы стоят на земле под корпусом.
-    pub fn standingTargets(self: *const World, foot_z: f32) [config.SERVO_COUNT]f32 {
+    fn computeStanding(self: *const World) [config.SERVO_COUNT]f32 {
         var out: [config.SERVO_COUNT]f32 = @splat(0);
+        const wide = config.Limits{ .angle_min = -3.0, .angle_max = 3.0 };
         const attach = body_mod.attachPoints(self.cfg.body_radius);
         const pose = body_mod.Pose{ .pos = .{ .z = body_height } };
         for (0..6) |i| {
@@ -115,10 +170,10 @@ pub const World = struct {
             const foot = vec.Vec3{
                 .x = attach[i].local.x + @cos(a) * self.stand,
                 .y = attach[i].local.y + @sin(a) * self.stand,
-                .z = foot_z,
+                .z = 0.003,
             };
             const p_leg = body_mod.legToLocal(pose, attach[i], foot);
-            const leg = leg_mod.Leg{ .geom = self.cfg.legs[i], .limits = self.cfg.limits };
+            const leg = leg_mod.Leg{ .geom = self.cfg.legs[i], .limits = wide };
             const res = leg.inverse(p_leg);
             out[i * 3 + 0] = res.joints.yaw;
             out[i * 3 + 1] = res.joints.pitch;
@@ -127,16 +182,13 @@ pub const World = struct {
         return out;
     }
 
-    pub fn setTargets(self: *World, targets: *const [config.SERVO_COUNT]f32) void {
-        self.targets = targets.*;
+    /// Стойка в конвенции IK (то же, что уходит в ядро).
+    pub fn standingTargets(self: *const World) [config.SERVO_COUNT]f32 {
+        return self.standing;
     }
 
-    /// Прогнать сервы в целевую позу без гравитации: робот не должны падать
-    /// из начальной прямой стойки в момент появления веса.
-    pub fn warmup(self: *World, steps: usize) void {
-        b3.b3World_SetGravity(self.world_id, .{ .x = 0, .y = 0, .z = 0 });
-        for (0..steps) |_| self.step(physics_dt);
-        b3.b3World_SetGravity(self.world_id, .{ .x = 0, .y = 0, .z = -9.81 });
+    pub fn setTargets(self: *World, targets: *const [config.SERVO_COUNT]f32) void {
+        self.targets = targets.*;
     }
 
     pub fn setStallTorque(self: *World, index: usize, nm: f32) void {
@@ -144,7 +196,6 @@ pub const World = struct {
         self.wake();
     }
 
-    /// box3d усыпляет стоящие тела; после смены параметров их надо будить.
     pub fn wake(self: *World) void {
         b3.b3Body_SetAwake(self.body_id, true);
         for (0..6) |i| {
@@ -160,11 +211,12 @@ pub const World = struct {
             self.wake();
         }
         for (0..config.SERVO_COUNT) |i| {
-            const angle = b3.b3RevoluteJoint_GetAngle(self.joints[i]);
-            const target = self.targets[i] * self.sign[i] * angle_scale;
+            const kind = i % 3;
+            const rel = b3.b3RevoluteJoint_GetAngle(self.joints[i]);
+            const target = (self.targets[i] - self.standing[i]) * joint_sign[kind];
             var spec = self.cfg.servo;
             if (self.stall_override[i]) |torque| spec.stall_torque = torque;
-            servo_model.command(self.joints[i], angle, target, spec);
+            servo_model.command(self.joints[i], rel, target, spec);
             self.torques[i] = b3.b3RevoluteJoint_GetMotorTorque(self.joints[i]);
         }
         b3.b3World_Step(self.world_id, dt, substeps);
@@ -178,9 +230,10 @@ pub const World = struct {
         return .{ .pos = .{ .x = p.x, .y = p.y, .z = p.z }, .yaw = e.yaw, .pitch = e.pitch, .roll = e.roll };
     }
 
-    /// Угол сочленения в конвенции IK.
+    /// Абсолютный угол сочленения в конвенции IK.
     pub fn jointAngle(self: *const World, index: usize) f32 {
-        return b3.b3RevoluteJoint_GetAngle(self.joints[index]) / angle_scale * self.sign[index];
+        const kind = index % 3;
+        return b3.b3RevoluteJoint_GetAngle(self.joints[index]) / joint_sign[kind] + self.standing[index];
     }
 
     pub fn motorTorque(self: *const World, index: usize) f32 {
@@ -217,7 +270,7 @@ pub const World = struct {
 
     pub fn applyMass(self: *World, cfg: config.Config) void {
         self.cfg = cfg;
-        setMass(self.body_id, cfg.mass.body);
+        setMass(self.body_id, cfg.mass.body + cfg.mass.battery + cfg.mass.electronics);
         for (0..6) |i| {
             setMass(self.legs[i].coxa, cfg.mass.link_coxa);
             setMass(self.legs[i].femur, cfg.mass.link_femur);
@@ -228,7 +281,7 @@ pub const World = struct {
 };
 
 fn makeGround(world: b3.b3WorldId) b3.b3BodyId {
-    const id = makeBody(world, b3.b3_staticBody, .{ .x = 0, .y = 0, .z = -20 }, 0);
+    const id = makeBody(world, b3.b3_staticBody, .{ .x = 0, .y = 0, .z = -20 }, .identity());
     const def = b3.b3DefaultShapeDef();
     const sphere = b3.b3Sphere{ .center = .{}, .radius = 20 };
     const shape = b3.b3CreateSphereShape(id, &def, &sphere);
@@ -236,11 +289,11 @@ fn makeGround(world: b3.b3WorldId) b3.b3BodyId {
     return id;
 }
 
-fn makeBody(world: b3.b3WorldId, kind: c_uint, pos: vec.Vec3, yaw: f32) b3.b3BodyId {
+fn makeBody(world: b3.b3WorldId, kind: c_uint, pos: vec.Vec3, rot: vec.Quat) b3.b3BodyId {
     var def = b3.b3DefaultBodyDef();
     def.type = kind;
     def.position = .{ .x = pos.x, .y = pos.y, .z = pos.z };
-    def.rotation = .{ .v = .{ .x = 0, .y = 0, .z = @sin(yaw * 0.5) }, .s = @cos(yaw * 0.5) };
+    def.rotation = .{ .v = .{ .x = rot.x, .y = rot.y, .z = rot.z }, .s = rot.w };
     return b3.b3CreateBody(world, &def);
 }
 
@@ -292,8 +345,9 @@ fn makeJoint(
     b: b3.b3BodyId,
     anchor_a: vec.Vec3,
     anchor_b: vec.Vec3,
-    rot_x: f32,
-    yaw_a: f32,
+    frame_a: vec.Quat,
+    frame_b: vec.Quat,
+    kind: usize,
     cfg: config.Config,
 ) b3.b3JointId {
     var def = b3.b3DefaultRevoluteJointDef();
@@ -301,41 +355,27 @@ fn makeJoint(
     def.base.bodyIdB = b;
     def.base.localFrameA = .{
         .p = .{ .x = anchor_a.x, .y = anchor_a.y, .z = anchor_a.z },
-        .q = axisAngleX(rot_x),
+        .q = toB3(frame_a),
     };
     def.base.localFrameB = .{
         .p = .{ .x = anchor_b.x, .y = anchor_b.y, .z = anchor_b.z },
-        .q = quatMul(axisAngleZ(yaw_a), axisAngleX(rot_x)),
+        .q = toB3(frame_b),
     };
+    const lim = default_delta_limits[kind];
     def.enableLimit = true;
     def.enableSpring = false;
-    def.lowerAngle = @max(cfg.limits.angle_min * angle_scale, -0.98 * std.math.pi);
-    def.upperAngle = @min(cfg.limits.angle_max * angle_scale, 0.98 * std.math.pi);
+    def.lowerAngle = lim.angle_min;
+    def.upperAngle = lim.angle_max;
     def.enableMotor = true;
     def.maxMotorTorque = cfg.servo.stall_torque;
     def.motorSpeed = 0;
     const jid = b3.b3CreateRevoluteJoint(world, &def);
-    b3.b3Joint_SetConstraintTuning(jid, 60.0, 1.0);
+    b3.b3Joint_SetConstraintTuning(jid, 240.0, 1.0);
     return jid;
 }
 
-fn axisAngleZ(angle: f32) b3.b3Quat {
-    return .{ .v = .{ .x = 0, .y = 0, .z = @sin(angle * 0.5) }, .s = @cos(angle * 0.5) };
-}
-
-fn quatMul(a: b3.b3Quat, b: b3.b3Quat) b3.b3Quat {
-    return .{
-        .v = .{
-            .x = a.s * b.v.x + a.v.x * b.s + a.v.y * b.v.z - a.v.z * b.v.y,
-            .y = a.s * b.v.y - a.v.x * b.v.z + a.v.y * b.s + a.v.z * b.v.x,
-            .z = a.s * b.v.z + a.v.x * b.v.y - a.v.y * b.v.x + a.v.z * b.s,
-        },
-        .s = a.s * b.s - a.v.x * b.v.x - a.v.y * b.v.y - a.v.z * b.v.z,
-    };
-}
-
-fn axisAngleX(angle: f32) b3.b3Quat {
-    return .{ .v = .{ .x = @sin(angle * 0.5), .y = 0, .z = 0 }, .s = @cos(angle * 0.5) };
+fn toB3(q: vec.Quat) b3.b3Quat {
+    return .{ .v = .{ .x = q.x, .y = q.y, .z = q.z }, .s = q.w };
 }
 
 test "world builds 18 joints and steps without NaN" {
@@ -352,8 +392,9 @@ test "robot stands on its feet" {
     defer w.deinit();
     for (0..480) |_| w.step(physics_dt);
     const p = w.bodyPose();
-    try std.testing.expect(p.pos.z > 0.05);
+    try std.testing.expect(p.pos.z > 0.06);
     try std.testing.expect(p.pos.z < 0.12);
+    try std.testing.expect(@abs(p.yaw) < 0.05);
     for (0..6) |i| try std.testing.expect(w.footPos(i).z > -0.01);
 }
 
