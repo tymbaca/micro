@@ -1,8 +1,7 @@
 const std = @import("std");
 const hex = @import("hexapod");
 const sim = @import("sim.zig");
-const World = sim.world.World;
-const ImuModel = sim.imu_model.ImuModel;
+const Hexapod = sim.hexapod.Hexapod;
 
 pub const Summary = struct {
     drift: f32 = 0,
@@ -18,47 +17,17 @@ pub const Summary = struct {
     servo_hot: usize = 0,
 };
 
-const Ctx = struct {
-    world: *World,
-    imu: *ImuModel,
-};
-
-fn busWrite(ctx: ?*anyopaque, targets: []const f32, t_ms: u32) void {
-    _ = t_ms;
-    const w: *World = @ptrCast(@alignCast(ctx.?));
-    if (targets.len != hex.config.SERVO_COUNT) return;
-    var t: [hex.config.SERVO_COUNT]f32 = undefined;
-    @memcpy(&t, targets);
-    w.setTargets(&t);
-}
-
-fn imuRead(ctx: ?*anyopaque) hex.ports.imu.ImuSample {
-    const c: *Ctx = @ptrCast(@alignCast(ctx.?));
-    return c.imu.sample(c.world, sim.world.physics_dt);
-}
-
 /// Прогнать робота без окна и записать телеметрию в CSV.
 pub fn run(
     allocator: std.mem.Allocator,
     cfg: hex.config.Config,
     seconds: f32,
-    cmd: hex.robot.Command,
+    movement: hex.robot.Command,
     out: *std.ArrayList(u8),
 ) !Summary {
-    var world = try World.init(allocator, cfg);
-    defer world.deinit();
-    var imu = ImuModel.init(42);
-    var ctx = Ctx{ .world = &world, .imu = &imu };
-
-    var robot = hex.robot.Robot.init(
-        cfg,
-        .{ .ctx = &world, .write_fn = busWrite },
-        .{ .ctx = &ctx, .read_fn = imuRead },
-        .{},
-    );
-    robot.controller.base_height = world.height;
-    robot.gait.params.height = world.height;
-    robot.gait.setParams(robot.gait.params, robot.attach);
+    var hx: Hexapod = undefined;
+    try hx.init(allocator, cfg);
+    defer hx.deinit();
 
     try out.appendSlice(allocator, "t,x,y,z,roll,pitch,yaw,support,saturated,current\n");
 
@@ -73,26 +42,26 @@ pub fn run(
     var line: [256]u8 = undefined;
 
     for (0..steps) |i| {
-        robot.tick(dt, cmd);
-        world.step(dt);
+        hx.step(dt, movement);
 
-        const pos = world.bodyPos();
-        const tel = robot.telemetry();
+        const pos = hx.bodyPos();
+        const tel = hx.telemetry();
         var sat: usize = 0;
         var current: f32 = 0;
         for (0..hex.config.SERVO_COUNT) |j| {
             if (tel.clamped[j]) sat += 1;
-            current += sim.servo_model.current(cfg.servo, world.motorTorque(j));
+            current += sim.servo_model.current(cfg.servo, hx.motorTorque(j));
         }
         const ratio: f32 = @as(f32, @floatFromInt(sat)) / 18.0;
         if (ratio > max_sat) max_sat = ratio;
         if (current > max_current) max_current = current;
         if (tel.fallen) fell = true;
-        for (0..6) |k| max_foot = @max(max_foot, world.footPos(k).z);
+        for (0..6) |k| max_foot = @max(max_foot, hx.footPos(k).z);
 
-        const p = world.bodyPose();
+        const p = hx.bodyPose();
         max_pitch = @max(max_pitch, @abs(p.pitch));
         max_roll = @max(max_roll, @abs(p.roll));
+
         const s = std.fmt.bufPrint(&line, "{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d},{d},{d:.3}\n", .{
             @as(f32, @floatFromInt(i)) * dt, pos.x, pos.y, pos.z, p.roll, p.pitch, p.yaw,
             tel.support.count, sat, current,
@@ -100,17 +69,17 @@ pub fn run(
         try out.appendSlice(allocator, s);
     }
 
-    const pos = world.bodyPos();
+    const pos = hx.bodyPos();
+    const pose = hx.bodyPose();
     var hot: usize = 0;
     for (0..hex.config.SERVO_COUNT) |j| {
-        if (@abs(world.motorTorque(j)) >= cfg.servo.stall_torque * 0.95) hot += 1;
+        if (@abs(hx.motorTorque(j)) >= cfg.servo.stall_torque * 0.95) hot += 1;
     }
     const drift = @sqrt(pos.x * pos.x + pos.y * pos.y);
-    const final_pose = world.bodyPose();
 
     return .{
         .drift = drift,
-        .yaw = final_pose.yaw,
+        .yaw = pose.yaw,
         .avg_speed = if (seconds > 0) drift / seconds else 0,
         .max_saturation = max_sat,
         .max_foot_z = max_foot,

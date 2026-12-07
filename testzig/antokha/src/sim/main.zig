@@ -3,8 +3,7 @@ const rl = @import("raylib");
 const hex = @import("hexapod");
 
 const sim = @import("sim.zig");
-const World = sim.world.World;
-const imu_model = @import("imu_model.zig");
+const Hexapod = sim.hexapod.Hexapod;
 const ui = @import("ui.zig");
 
 const Color = rl.Color;
@@ -15,36 +14,9 @@ const c_foot = Color{ .r = 250, .g = 180, .b = 90, .a = 255 };
 const c_hot = Color{ .r = 240, .g = 90, .b = 80, .a = 255 };
 const c_text = Color{ .r = 210, .g = 210, .b = 215, .a = 255 };
 
-const ImuCtx = struct {
-    world: *World,
-    model: *imu_model.ImuModel,
-};
-
-fn worldBusWrite(ctx: ?*anyopaque, targets: []const f32, t_ms: u32) void {
-    _ = t_ms;
-    const w: *World = @ptrCast(@alignCast(ctx.?));
-    if (targets.len != 18) return;
-    var t: [18]f32 = undefined;
-    @memcpy(&t, targets);
-    w.setTargets(&t);
-}
-
-fn imuRead(ctx: ?*anyopaque) hex.ports.imu.ImuSample {
-    const c: *ImuCtx = @ptrCast(@alignCast(ctx.?));
-    return c.model.sample(c.world, 1.0 / 240.0);
-}
-
-fn nowMs(_: ?*anyopaque) u32 {
-    return @intFromFloat(@max(rl.getTime(), 0) * 1000.0);
-}
-
 const App = struct {
     allocator: std.mem.Allocator,
-    cfg: hex.config.Config,
-    world: *World,
-    imu: *imu_model.ImuModel,
-    imu_ctx: *ImuCtx,
-    robot: hex.robot.Robot,
+    hexapod: Hexapod,
     camera: rl.Camera3D,
     cam_yaw: f32 = -0.7,
     cam_pitch: f32 = 0.5,
@@ -54,26 +26,10 @@ const App = struct {
     saved_legs: [3]f32 = .{ 0, 0, 0 },
     saved_mass: f32 = 0,
     saved_stand: f32 = 0,
-    fps_budget: f32 = 0,
 
     fn init(self: *App, allocator: std.mem.Allocator) !void {
         self.allocator = allocator;
-        self.cfg = hex.config.default();
-        self.world = try allocator.create(World);
-        self.world.* = try World.init(allocator, self.cfg);
-        self.imu = try allocator.create(imu_model.ImuModel);
-        self.imu.* = imu_model.ImuModel.init(1234);
-        self.imu_ctx = try allocator.create(ImuCtx);
-        self.imu_ctx.* = .{ .world = self.world, .model = self.imu };
-
-        self.robot = hex.robot.Robot.init(
-            self.cfg,
-            .{ .ctx = self.world, .write_fn = worldBusWrite },
-            .{ .ctx = self.imu_ctx, .read_fn = imuRead },
-            .{ .ctx = null, .now_ms_fn = nowMs },
-        );
-        self.robot.gait.params.height = self.world.height;
-        self.robot.controller.base_height = self.world.height;
+        try self.hexapod.init(allocator, hex.config.default());
 
         self.camera = .{
             .position = .{ .x = 0.4, .y = -0.4, .z = 0.35 },
@@ -87,68 +43,57 @@ const App = struct {
     }
 
     fn buildSliders(self: *App) void {
-        const leg = &self.cfg.legs[0];
+        const cfg = &self.hexapod.cfg;
+        const par = &self.hexapod.robot.gait.params;
+        const leg = &cfg.legs[0];
         const x: f32 = 20;
-        var y: f32 = 90;        const w: f32 = 190;
+        const y: f32 = 90;
+        const w: f32 = 190;
         const labels = [_][]const u8{
-            "coxa", "femur", "tibia",
+            "coxa",    "femur",      "tibia",
             "body kg", "battery kg", "torque Nm",
-            "stand m", "stride m", "cycle s", "lift m",
+            "stand m", "stride m",   "cycle s",
+            "lift m",
         };
         self.sliders = .{
             .{ .label = labels[0], .min = 0.010, .max = 0.045, .value = &leg.coxa, .rect = .{ .x = x, .y = y, .w = w, .h = 18 } },
             .{ .label = labels[1], .min = 0.030, .max = 0.080, .value = &leg.femur, .rect = .{ .x = x, .y = y + 34, .w = w, .h = 18 } },
             .{ .label = labels[2], .min = 0.040, .max = 0.100, .value = &leg.tibia, .rect = .{ .x = x, .y = y + 68, .w = w, .h = 18 } },
-            .{ .label = labels[3], .min = 0.020, .max = 0.150, .value = &self.cfg.mass.body, .rect = .{ .x = x, .y = y + 102, .w = w, .h = 18 } },
-            .{ .label = labels[4], .min = 0.000, .max = 0.250, .value = &self.cfg.mass.battery, .rect = .{ .x = x, .y = y + 136, .w = w, .h = 18 } },
-            .{ .label = labels[5], .min = 0.050, .max = 0.600, .value = &self.cfg.servo.stall_torque, .rect = .{ .x = x, .y = y + 170, .w = w, .h = 18 } },
-            .{ .label = labels[6], .min = 0.040, .max = 0.090, .value = &self.robot.gait.params.stand, .rect = .{ .x = x, .y = y + 204, .w = w, .h = 18 } },
-            .{ .label = labels[7], .min = 0.020, .max = 0.120, .value = &self.robot.gait.params.step_len, .rect = .{ .x = x, .y = y + 238, .w = w, .h = 18 } },
-            .{ .label = labels[8], .min = 0.200, .max = 1.500, .value = &self.robot.gait.params.cycle_s, .rect = .{ .x = x, .y = y + 272, .w = w, .h = 18 } },
-            .{ .label = labels[9], .min = 0.005, .max = 0.060, .value = &self.robot.gait.params.step_height, .rect = .{ .x = x, .y = y + 306, .w = w, .h = 18 } },
+            .{ .label = labels[3], .min = 0.020, .max = 0.150, .value = &cfg.mass.body, .rect = .{ .x = x, .y = y + 102, .w = w, .h = 18 } },
+            .{ .label = labels[4], .min = 0.000, .max = 0.250, .value = &cfg.mass.battery, .rect = .{ .x = x, .y = y + 136, .w = w, .h = 18 } },
+            .{ .label = labels[5], .min = 0.050, .max = 0.600, .value = &cfg.servo.stall_torque, .rect = .{ .x = x, .y = y + 170, .w = w, .h = 18 } },
+            .{ .label = labels[6], .min = 0.040, .max = 0.090, .value = &par.stand, .rect = .{ .x = x, .y = y + 204, .w = w, .h = 18 } },
+            .{ .label = labels[7], .min = 0.020, .max = 0.120, .value = &par.step_len, .rect = .{ .x = x, .y = y + 238, .w = w, .h = 18 } },
+            .{ .label = labels[8], .min = 0.200, .max = 1.500, .value = &par.cycle_s, .rect = .{ .x = x, .y = y + 272, .w = w, .h = 18 } },
+            .{ .label = labels[9], .min = 0.005, .max = 0.060, .value = &par.step_height, .rect = .{ .x = x, .y = y + 306, .w = w, .h = 18 } },
         };
-        _ = &y;
-    }
-
-    fn applyConfig(self: *App) !void {
-        for (0..6) |i| self.cfg.legs[i] = self.cfg.legs[0];
-        self.robot.cfg = self.cfg;
-        self.robot.attach = hex.body.attachPoints(self.cfg.body_radius);
-        for (0..6) |i| self.robot.legs[i] = .{ .geom = self.cfg.legs[i], .limits = self.cfg.limits };
-        for (0..hex.config.SERVO_COUNT) |i| {
-            const lim = self.cfg.limits[i % 3];
-            self.robot.channels[i].angle_min = lim.angle_min;
-            self.robot.channels[i].angle_max = lim.angle_max;
-        }
-        self.world.deinit();
-        self.world.* = try World.init(self.allocator, self.cfg);
-        self.imu_ctx.world = self.world;
-        self.robot.gait.params.height = self.world.height;
-        self.robot.gait.setParams(self.robot.gait.params, self.robot.attach);
-        self.robot.reset();
-        self.rememberSliders();
     }
 
     fn rememberSliders(self: *App) void {
-        self.saved_legs = .{ self.cfg.legs[0].coxa, self.cfg.legs[0].femur, self.cfg.legs[0].tibia };
-        self.saved_mass = self.cfg.mass.body;
-        self.saved_stand = self.robot.gait.params.stand;
+        const l = self.hexapod.cfg.legs[0];
+        self.saved_legs = .{ l.coxa, l.femur, l.tibia };
+        self.saved_mass = self.hexapod.cfg.mass.body;
+        self.saved_stand = self.hexapod.robot.gait.params.stand;
     }
 
-    /// Слайдеры меняют конфиг: геометрия требует пересборки мира, масса и стойка — нет.
+    /// Геометрия требует пересборки, масса и стойка применяются на месте.
     fn syncSliders(self: *App) void {
-        const l = self.cfg.legs[0];
+        const cfg = self.hexapod.cfg;
+        const l = cfg.legs[0];
         if (l.coxa != self.saved_legs[0] or l.femur != self.saved_legs[1] or l.tibia != self.saved_legs[2]) {
-            self.applyConfig() catch {};
+            var next = cfg;
+            for (0..6) |i| next.legs[i] = next.legs[0];
+            self.hexapod.setConfig(next) catch {};
+            self.rememberSliders();
             return;
         }
-        if (self.cfg.mass.body != self.saved_mass) {
-            self.saved_mass = self.cfg.mass.body;
-            self.world.applyMass(self.cfg);
+        if (cfg.mass.body != self.saved_mass) {
+            self.saved_mass = cfg.mass.body;
+            self.hexapod.world.applyMass(cfg);
         }
-        if (self.robot.gait.params.stand != self.saved_stand) {
-            self.saved_stand = self.robot.gait.params.stand;
-            self.robot.gait.setParams(self.robot.gait.params, self.robot.attach);
+        if (self.hexapod.robot.gait.params.stand != self.saved_stand) {
+            self.saved_stand = self.hexapod.robot.gait.params.stand;
+            self.hexapod.robot.gait.setParams(self.hexapod.robot.gait.params, self.hexapod.robot.attach);
         }
     }
 };
@@ -170,6 +115,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         std.debug.print("sim init failed\n", .{});
         return;
     };
+    defer app.hexapod.deinit();
 
     const dt = 1.0 / 240.0;
     while (!rl.windowShouldClose()) {
@@ -183,21 +129,19 @@ pub fn main(init: std.process.Init.Minimal) void {
             .space = rl.isKeyDown(.space),
         };
         if (rl.isKeyPressed(.r)) {
-            // Полный сброс: пересобрать мир с нуля в стойке, а не просто обнулить контроллер.
-            app.applyConfig() catch {};
+            app.hexapod.setConfig(app.hexapod.cfg) catch {};
         }
-        if (rl.isKeyPressed(.one)) app.robot.gait.setPolicy(.tripod);
-        if (rl.isKeyPressed(.two)) app.robot.gait.setPolicy(.tetrapod);
-        if (rl.isKeyPressed(.three)) app.robot.gait.setPolicy(.ripple);
-        if (rl.isKeyPressed(.four)) app.robot.gait.setPolicy(.wave);
+        if (rl.isKeyPressed(.one)) app.hexapod.setPolicy(.tripod);
+        if (rl.isKeyPressed(.two)) app.hexapod.setPolicy(.tetrapod);
+        if (rl.isKeyPressed(.three)) app.hexapod.setPolicy(.ripple);
+        if (rl.isKeyPressed(.four)) app.hexapod.setPolicy(.wave);
 
-        const cmd = hex.input.map(keys);
+        const movement = hex.input.map(keys);
         // Несколько тиков на кадр: фиксированный шаг физики.
         const frame = @min(rl.getFrameTime(), 0.05);
         var acc = frame;
         while (acc > 0) : (acc -= dt) {
-            app.robot.tick(dt, cmd);
-            app.world.step(dt);
+            app.hexapod.step(dt, movement);
         }
 
         const mouse = rl.getMousePosition();
@@ -229,7 +173,7 @@ pub fn main(init: std.process.Init.Minimal) void {
 
         // Камера вращается вокруг самого робота, иначе при ходьбе он уползает
         // из центра и орбита выглядит как рывки в разные стороны.
-        const body = app.world.bodyPos();
+        const body = app.hexapod.bodyPos();
         const target = ui.Vec3f{ .x = body.x, .y = body.y, .z = body.z };
         const eye = ui.orbitPosition(target, app.cam_yaw, app.cam_pitch, app.cam_dist);
         app.camera.target = .{ .x = target.x, .y = target.y, .z = target.z };
@@ -245,8 +189,6 @@ pub fn main(init: std.process.Init.Minimal) void {
 
         if (selftest) break;
     }
-
-    app.world.deinit();
 }
 
 fn drawFloorGrid() void {
@@ -264,8 +206,8 @@ fn drawFloorGrid() void {
 
 fn drawScene(app: *App) void {
     drawFloorGrid();
-    const pose = app.world.bodyPose();
-    const attach = hex.body.attachPoints(app.cfg.body_radius);
+    const pose = app.hexapod.bodyPose();
+    const attach = hex.body.attachPoints(app.hexapod.cfg.body_radius);
 
     // корпус — шестиугольник
     var prev: ?rl.Vector3 = null;
@@ -281,7 +223,7 @@ fn drawScene(app: *App) void {
     if (prev) |pv| if (first) |fv| rl.drawLine3D(pv, fv, c_body);
 
     for (0..6) |i| {
-        const pts = app.world.legPoints(i);
+        const pts = app.hexapod.legPoints(i);
         const base = hex.body.toWorld(pose, attach[i].local);
         const a = rl.Vector3{ .x = base.x, .y = base.y, .z = base.z };
         const b = rl.Vector3{ .x = pts[0].x, .y = pts[0].y, .z = pts[0].z };
@@ -289,11 +231,10 @@ fn drawScene(app: *App) void {
         const d = rl.Vector3{ .x = pts[2].x, .y = pts[2].y, .z = pts[2].z };
         rl.drawLine3D(a, b, c_leg);
         rl.drawLine3D(b, c, c_leg);
-        const hot = app.robot.telemetry().clamped[i * 3 + 1] or app.robot.telemetry().clamped[i * 3 + 2];
+        const hot = app.hexapod.telemetry().clamped[i * 3 + 1] or app.hexapod.telemetry().clamped[i * 3 + 2];
         rl.drawLine3D(c, d, if (hot) c_hot else c_leg);
         rl.drawSphere(d, 0.004, c_foot);
     }
-
 }
 
 fn drawHud(app: *App) void {
@@ -302,7 +243,8 @@ fn drawHud(app: *App) void {
 
     for (app.sliders) |s| s.draw();
 
-    const tel = app.robot.telemetry();
+    const cfg = app.hexapod.cfg;
+    const tel = app.hexapod.telemetry();
     const p = tel.pose;
     var buf: [256]u8 = undefined;
     const line1 = ui.textZ(&buf, "pose x={d:.3} y={d:.3} z={d:.3}", .{ p.pos.x, p.pos.y, p.pos.z });
@@ -312,14 +254,14 @@ fn drawHud(app: *App) void {
     var current: f32 = 0;
     for (0..18) |i| {
         if (tel.clamped[i]) clamped += 1;
-        current += sim.servo_model.current(app.cfg.servo, app.world.motorTorque(i));
+        current += sim.servo_model.current(cfg.servo, app.hexapod.motorTorque(i));
     }
     var buf2: [256]u8 = undefined;
     const line2 = ui.textZ(&buf2, "servo limit: {d}/18  current: {d:.2} A", .{ clamped, current });
     rl.drawText(line2, 900, 112, 14, if (clamped > 0) c_hot else c_text);
 
     var buf3: [256]u8 = undefined;
-    const line3 = ui.textZ(&buf3, "gait {s}  phase {d:.2}", .{ @tagName(app.robot.gait.params.policy), tel.gait_phase });
+    const line3 = ui.textZ(&buf3, "gait {s}  phase {d:.2}", .{ @tagName(app.hexapod.policy()), tel.gait_phase });
     rl.drawText(line3, 900, 134, 14, c_text);
 
     if (tel.fallen) rl.drawText("FELL", 900, 156, 20, c_hot);

@@ -1,6 +1,7 @@
 const std = @import("std");
 const math = std.math;
 
+// TODO: use @Vector here
 pub const Vec3 = struct {
     x: f32 = 0,
     y: f32 = 0,
