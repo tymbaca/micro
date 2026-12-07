@@ -88,9 +88,9 @@ const App = struct {
         var y: f32 = 90;
         const w: f32 = 190;
         const labels = [_][]const u8{
-            "coxa, м", "femur, м", "tibia, м",
-            "корпус, кг", "батарея, кг", "серва, Н·м",
-            "стойка, м", "страйд, м", "цикл, с", "подъём, м",
+            "coxa", "femur", "tibia",
+            "body kg", "battery kg", "torque Nm",
+            "stand m", "stride m", "cycle s", "lift m",
         };
         self.sliders = .{
             .{ .label = labels[0], .min = 0.010, .max = 0.045, .value = &leg.coxa, .rect = .{ .x = x, .y = y, .w = w, .h = 18 } },
@@ -141,7 +141,7 @@ pub fn main(init: std.process.Init.Minimal) void {
 
     var app: App = undefined;
     app.init(std.heap.page_allocator) catch {
-        std.debug.print("не поднялась симуляция\n", .{});
+        std.debug.print("sim init failed\n", .{});
         return;
     };
 
@@ -177,8 +177,8 @@ pub fn main(init: std.process.Init.Minimal) void {
         const mouse_down = rl.isMouseButtonDown(.left);
         if (rl.isMouseButtonDown(.right)) {
             const d = rl.getMouseDelta();
-            app.cam_yaw += d.x * 0.01;
-            app.cam_pitch = std.math.clamp(app.cam_pitch + d.y * 0.01, 0.1, 1.3);
+            app.cam_yaw = ui.wrapAngle(app.cam_yaw + d.x * 0.008);
+            app.cam_pitch = std.math.clamp(app.cam_pitch + d.y * 0.008, 0.15, 1.40);
         }
         app.cam_dist = std.math.clamp(app.cam_dist - rl.getMouseWheelMove() * 0.03, 0.2, 1.5);
 
@@ -220,8 +220,21 @@ pub fn main(init: std.process.Init.Minimal) void {
     app.world.deinit();
 }
 
+fn drawFloorGrid() void {
+    const dim = Color{ .r = 44, .g = 48, .b = 56, .a = 255 };
+    const half: f32 = 0.45;
+    const step: f32 = 0.05;
+    var t: f32 = -half;
+    while (t <= half + 1e-4) : (t += step) {
+        rl.drawLine3D(.{ .x = -half, .y = t, .z = 0 }, .{ .x = half, .y = t, .z = 0 }, dim);
+        rl.drawLine3D(.{ .x = t, .y = -half, .z = 0 }, .{ .x = t, .y = half, .z = 0 }, dim);
+    }
+    rl.drawLine3D(.{ .x = 0, .y = 0, .z = 0 }, .{ .x = 0.2, .y = 0, .z = 0 }, Color{ .r = 190, .g = 80, .b = 80, .a = 255 });
+    rl.drawLine3D(.{ .x = 0, .y = 0, .z = 0 }, .{ .x = 0, .y = 0.2, .z = 0 }, Color{ .r = 80, .g = 190, .b = 80, .a = 255 });
+}
+
 fn drawScene(app: *App) void {
-    rl.drawGrid(20, 0.05);
+    drawFloorGrid();
     const pose = app.world.bodyPose();
     const attach = hex.body.attachPoints(app.cfg.body_radius);
 
@@ -269,15 +282,15 @@ fn drawScene(app: *App) void {
 }
 
 fn drawHud(app: *App) void {
-    rl.drawText("antokha — W/S вперёд, A/D поворот, Q/E стрейф, 1/2 походка, R сброс", 20, 20, 16, c_text);
-    rl.drawText("ПКМ + мышь — камера, колесо — зум", 20, 42, 14, Color{ .r = 150, .g = 150, .b = 155, .a = 255 });
+    rl.drawText("antokha  W/S fwd  A/D turn  Q/E strafe  1/2 gait  R reset", 20, 20, 16, c_text);
+    rl.drawText("RMB drag: camera   wheel: zoom", 20, 42, 14, Color{ .r = 150, .g = 150, .b = 155, .a = 255 });
 
     for (app.sliders) |s| s.draw();
 
     const tel = app.robot.telemetry();
     const p = tel.pose;
     var buf: [256]u8 = undefined;
-    const line1 = ui.textZ(&buf, "поза: x={d:.3} y={d:.3} z={d:.3}", .{ p.pos.x, p.pos.y, p.pos.z });
+    const line1 = ui.textZ(&buf, "pose x={d:.3} y={d:.3} z={d:.3}", .{ p.pos.x, p.pos.y, p.pos.z });
     rl.drawText(line1, 900, 90, 14, c_text);
 
     var clamped: usize = 0;
@@ -287,12 +300,12 @@ fn drawHud(app: *App) void {
         current += sim.servo_model.current(app.cfg.servo, app.world.motorTorque(i));
     }
     var buf2: [256]u8 = undefined;
-    const line2 = ui.textZ(&buf2, "упёрлось серв: {d}/18   ток: {d:.2} А", .{ clamped, current });
+    const line2 = ui.textZ(&buf2, "servo limit: {d}/18  current: {d:.2} A", .{ clamped, current });
     rl.drawText(line2, 900, 112, 14, if (clamped > 0) c_hot else c_text);
 
     var buf3: [256]u8 = undefined;
-    const line3 = ui.textZ(&buf3, "походка: {s}  фаза {d:.2}", .{ @tagName(app.robot.gait.params.policy), tel.gait_phase });
+    const line3 = ui.textZ(&buf3, "gait {s}  phase {d:.2}", .{ @tagName(app.robot.gait.params.policy), tel.gait_phase });
     rl.drawText(line3, 900, 134, 14, c_text);
 
-    if (tel.fallen) rl.drawText("УПАЛ", 900, 156, 20, c_hot);
+    if (tel.fallen) rl.drawText("FELL", 900, 156, 20, c_hot);
 }

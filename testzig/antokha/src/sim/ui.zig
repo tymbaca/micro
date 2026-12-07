@@ -6,6 +6,14 @@ pub fn textZ(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch "?";
 }
 
+/// Приводит угол в (-pi, pi].
+pub fn wrapAngle(a: f32) f32 {
+    const two_pi = 2.0 * std.math.pi;
+    var r = @mod(a + std.math.pi, two_pi);
+    if (r < 0) r += two_pi;
+    return r - std.math.pi;
+}
+
 pub const Rect = struct {
     x: f32,
     y: f32,
@@ -56,6 +64,12 @@ test "slider maps x to value and clamps" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.10), valueFromX(0.02, 0.10, rect, 150), 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.06), valueFromX(0.02, 0.10, rect, 50), 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.02), valueFromX(0.02, 0.10, rect, -10), 1e-5);
+}
+
+test "wrapAngle stays in range" {
+    try std.testing.expectApproxEqAbs(-std.math.pi, wrapAngle(3.0 * std.math.pi), 1e-4);
+    try std.testing.expectApproxEqAbs(0.1, wrapAngle(0.1), 1e-6);
+    try std.testing.expect(@abs(wrapAngle(100.0)) <= std.math.pi + 1e-4);
 }
 
 test "rect contains" {
