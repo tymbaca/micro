@@ -14,6 +14,36 @@ pub fn wrapAngle(a: f32) f32 {
     return r - std.math.pi;
 }
 
+pub const Vec3f = struct { x: f32, y: f32, z: f32 };
+
+/// Позиция орбитальной камеры вокруг цели. Z — вверх.
+pub fn orbitPosition(target: Vec3f, yaw: f32, pitch: f32, dist: f32) Vec3f {
+    const cp = @cos(pitch);
+    return .{
+        .x = target.x + dist * cp * @sin(yaw),
+        .y = target.y - dist * cp * @cos(yaw),
+        .z = target.z + dist * @sin(pitch),
+    };
+}
+
+test "orbit stays on a circle and turns one way" {
+    const target = Vec3f{ .x = 0.1, .y = -0.2, .z = 0.05 };
+    var prev_angle: f32 = std.math.atan2(0, 1);
+    var yaw: f32 = 0;
+    var step: usize = 0;
+    while (step < 40) : (step += 1) {
+        yaw += 0.25;
+        const p = orbitPosition(target, yaw, 0.4, 0.5);
+        const r = @sqrt((p.x - target.x) * (p.x - target.x) + (p.y - target.y) * (p.y - target.y));
+        try std.testing.expectApproxEqAbs(@as(f32, 0.5 * @cos(0.4)), r, 1e-4);
+        const a = std.math.atan2(p.y - target.y, p.x - target.x);
+        // шаг угла всегда один и тот же по направлению, без разворотов
+        const d = wrapAngle(a - prev_angle);
+        if (step > 0) try std.testing.expect(d > 0.1);
+        prev_angle = a;
+    }
+}
+
 pub const Rect = struct {
     x: f32,
     y: f32,

@@ -223,13 +223,13 @@ pub fn main(init: std.process.Init.Minimal) void {
 
         app.syncSliders();
 
-        const cx = app.cam_dist * @cos(app.cam_pitch);
-        app.camera.position = .{
-            .x = app.cam_dist * @sin(app.cam_yaw) * cx,
-            .y = -cx,
-            .z = app.cam_dist * @sin(app.cam_pitch),
-        };
-        app.camera.target = .{ .x = 0, .y = 0, .z = 0.05 };
+        // Камера вращается вокруг самого робота, иначе при ходьбе он уползает
+        // из центра и орбита выглядит как рывки в разные стороны.
+        const body = app.world.bodyPos();
+        const target = ui.Vec3f{ .x = body.x, .y = body.y, .z = body.z };
+        const eye = ui.orbitPosition(target, app.cam_yaw, app.cam_pitch, app.cam_dist);
+        app.camera.target = .{ .x = target.x, .y = target.y, .z = target.z };
+        app.camera.position = .{ .x = eye.x, .y = eye.y, .z = eye.z };
 
         rl.beginDrawing();
         rl.clearBackground(c_bg);
