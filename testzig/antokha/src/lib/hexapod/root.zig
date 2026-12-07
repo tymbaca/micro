@@ -9,6 +9,7 @@ comptime {
     _ = @import("gait.zig");
     _ = @import("controller.zig");
     _ = @import("input.zig");
+    _ = @import("robot.zig");
 }
 
 test "root compiles" {
