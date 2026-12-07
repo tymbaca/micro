@@ -1,0 +1,19 @@
+const std = @import("std");
+const b3 = @import("box3d");
+const hex = @import("hexapod");
+
+pub const servo_model = @import("servo_model.zig");
+pub const world = @import("world.zig");
+pub const imu_model = @import("imu_model.zig");
+
+comptime {
+    _ = servo_model;
+    _ = world;
+    _ = imu_model;
+}
+
+test "box3d header is reachable" {
+    const def = b3.b3DefaultWorldDef();
+    try std.testing.expect(def.gravity.y != 0 or def.gravity.z != 0);
+    _ = hex.config.default();
+}

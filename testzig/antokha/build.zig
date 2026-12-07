@@ -70,23 +70,20 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const box3d = box3dModule(b, target, optimize);
-
     const raylib_dep = b.dependency("raylib_zig", .{ .target = target, .optimize = optimize });
 
-    const exe = b.addExecutable(.{
-        .name = "simulation",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/sim/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "hexapod", .module = core },
-                .{ .name = "box3d", .module = box3d },
-                .{ .name = "raylib", .module = raylib_dep.module("raylib") },
-            },
-        }),
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path("src/sim/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "hexapod", .module = core },
+            .{ .name = "raylib", .module = raylib_dep.module("raylib") },
+        },
     });
+    attachBox3d(b, exe_mod, target, optimize);
+
+    const exe = b.addExecutable(.{ .name = "simulation", .root_module = exe_mod });
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -99,17 +96,29 @@ pub fn build(b: *std.Build) void {
     const selftest_step = b.step("selftest", "Открыть окно на один кадр");
     selftest_step.dependOn(&selftest_cmd.step);
 
-    const tests = b.addTest(.{ .root_module = core });
-    const run_tests = b.addRunArtifact(tests);
-    const test_step = b.step("test", "Юнит-тесты ядра");
-    test_step.dependOn(&run_tests.step);
+    const core_tests = b.addRunArtifact(b.addTest(.{ .root_module = core }));
+    const test_step = b.step("test", "Юнит-тесты ядра и симуляции");
+    test_step.dependOn(&core_tests.step);
+
+    const sim_mod = b.createModule(.{
+        .root_source_file = b.path("src/sim/sim.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "hexapod", .module = core },
+        },
+    });
+    attachBox3d(b, sim_mod, target, optimize);
+    const sim_tests = b.addRunArtifact(b.addTest(.{ .root_module = sim_mod }));
+    test_step.dependOn(&sim_tests.step);
 }
 
-fn box3dModule(
+fn attachBox3d(
     b: *std.Build,
+    mod: *std.Build.Module,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-) *std.Build.Module {
+) void {
     const translate = b.addTranslateC(.{
         .root_source_file = b.path("vendor/box3d/include/box3d/box3d.h"),
         .target = target,
@@ -118,17 +127,12 @@ fn box3dModule(
     });
     translate.addIncludePath(b.path("vendor/box3d/include"));
 
-    const mod = b.createModule(.{
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = translate.createModule() }},
-    });
+    mod.addImport("box3d", translate.createModule());
     mod.addIncludePath(b.path("vendor/box3d/include"));
     mod.addCSourceFiles(.{
         .root = b.path("vendor/box3d/src"),
         .files = &box3d_sources,
         .flags = &.{ "-std=c17", "-O2" },
     });
-    return mod;
+    mod.link_libc = true;
 }
