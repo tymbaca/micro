@@ -12,6 +12,7 @@ pub const Summary = struct {
     max_foot_z: f32 = 0,
     max_pitch: f32 = 0,
     max_roll: f32 = 0,
+    yaw: f32 = 0,
     max_current: f32 = 0,
     fell: bool = false,
     servo_hot: usize = 0,
@@ -103,9 +104,11 @@ pub fn run(
         if (@abs(world.motorTorque(j)) >= cfg.servo.stall_torque * 0.95) hot += 1;
     }
     const drift = @sqrt(pos.x * pos.x + pos.y * pos.y);
+    const final_pose = world.bodyPose();
 
     return .{
         .drift = drift,
+        .yaw = final_pose.yaw,
         .avg_speed = if (seconds > 0) drift / seconds else 0,
         .max_saturation = max_sat,
         .max_foot_z = max_foot,
@@ -139,6 +142,19 @@ test "walking at full stick speed" {
         summary.drift, summary.max_saturation, summary.max_current, summary.max_pitch,
     });
     try std.testing.expect(!summary.fell);
+}
+
+test "turning in place does not tip over" {
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    const summary = try run(std.testing.allocator, hex.config.default(), 2.0, .{ .omega = 0.8 }, &buf);
+    std.debug.print("turn: yaw={d:.2} drift={d:.3} pitch={d:.2} roll={d:.2} cur={d:.2}\n", .{
+        summary.yaw, summary.drift, summary.max_pitch, summary.max_roll, summary.max_current,
+    });
+    try std.testing.expect(!summary.fell);
+    try std.testing.expect(@abs(summary.yaw) > 0.4);
+    try std.testing.expect(summary.max_pitch < 0.5);
+    try std.testing.expect(summary.max_roll < 0.5);
 }
 
 test "walking forward does not fall and makes some headway" {

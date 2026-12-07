@@ -85,8 +85,7 @@ const App = struct {
     fn buildSliders(self: *App) void {
         const leg = &self.cfg.legs[0];
         const x: f32 = 20;
-        var y: f32 = 90;
-        const w: f32 = 190;
+        var y: f32 = 90;        const w: f32 = 190;
         const labels = [_][]const u8{
             "coxa", "femur", "tibia",
             "body kg", "battery kg", "torque Nm",

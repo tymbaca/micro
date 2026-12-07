@@ -77,7 +77,7 @@ pub const Robot = struct {
         const feet = self.gait.update(dt, pose, .{
             .x = self.controller.cmd.vx,
             .y = self.controller.cmd.vy,
-        }, self.attach, 0);
+        }, self.controller.cmd.omega, self.attach, 0);
 
         for (0..6) |li| {
             const p_leg = body.legToLocal(pose, self.attach[li], feet[li].target);

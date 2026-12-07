@@ -89,6 +89,7 @@ pub const Gait = struct {
         dt: f32,
         pose: body.Pose,
         cmd_xy: vec.Vec3,
+        omega: f32,
         attach: [6]body.AttachPoint,
         ground_z: f32,
     ) [6]FootCmd {
@@ -107,6 +108,11 @@ pub const Gait = struct {
             const swing = lp >= duty;
             const np = self.neutral(pose, attach[i]);
 
+            const r0 = vec.Vec3{ .x = attach[i].local.x, .y = attach[i].local.y };
+            const r = r0.rotateZ(pose.yaw);
+            const v_leg = cmd_xy.add(.{ .x = -omega * r.y, .y = omega * r.x });
+            const speed_leg = v_leg.len();
+
             if (!self.started[i]) {
                 self.planted[i] = np;
                 self.started[i] = true;
@@ -116,6 +122,7 @@ pub const Gait = struct {
             if (swing and self.prev_phase[i] < duty) {
                 self.swing_from[i] = self.planted[i];
                 var d = dir;
+                if (speed_leg > 1e-3) d = v_leg.scale(1.0 / speed_leg);
                 if (d.len() < 1e-3) {
                     const a = pose.yaw + attach[i].yaw;
                     d = .{ .x = @cos(a), .y = @sin(a), .z = 0 };
@@ -123,9 +130,8 @@ pub const Gait = struct {
                 // Шаг подстраивается под команду: за одну стойку корпус уедет
                 // на v * duty * cycle, значит лапу надо поставить на половину
                 // этого пути вперёд, иначе нога упрётся в предел зоны.
-                const stance_travel = travel * duty * cycle;
-                const step = if (travel > 1e-3)
-                    std.math.clamp(stance_travel, 0.004, self.params.stride_max)
+                const step = if (speed_leg > 1e-3)
+                    std.math.clamp(speed_leg * duty * cycle, 0.003, self.params.stride_max)
                 else
                     self.params.stride;
                 self.swing_to[i] = np.add(d.scale(step * 0.5));
@@ -185,7 +191,7 @@ fn testAttach() [6]body.AttachPoint {
 
 test "tripod groups are out of phase" {
     var g = Gait.init(.{});
-    _ = g.update(0.0, .{}, .{}, testAttach(), 0);
+    _ = g.update(0.0, .{}, .{}, 0, testAttach(), 0);
     const a_swing = g.prev_phase[0] >= g.params.duty or g.prev_phase[2] >= g.params.duty or g.prev_phase[4] >= g.params.duty;
     const b_swing = g.prev_phase[1] >= g.params.duty or g.prev_phase[3] >= g.params.duty or g.prev_phase[5] >= g.params.duty;
     try std.testing.expect(a_swing != b_swing);
@@ -196,7 +202,7 @@ test "stance fraction matches duty" {
     var stance: f32 = 0;
     const steps = 1000;
     for (0..steps) |_| {
-        const c = g.update(0.0006, .{}, .{}, testAttach(), 0);
+        const c = g.update(0.0006, .{}, .{}, 0, testAttach(), 0);
         for (c) |x| {
             if (!x.swing) stance += 1;
         }
@@ -208,7 +214,7 @@ test "swing foot rises above ground and returns" {
     var g = Gait.init(.{});
     var max_z: f32 = -1e9;
     for (0..200) |_| {
-        const c = g.update(0.003, .{}, .{}, testAttach(), 0);
+        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
         max_z = @max(max_z, c[0].target.z);
     }
     try std.testing.expect(max_z > 0.010);
@@ -220,7 +226,7 @@ test "stance feet do not move" {
     var start: vec.Vec3 = .{};
     var seen = false;
     for (0..200) |_| {
-        const c = g.update(0.003, .{}, .{}, testAttach(), 0);
+        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
         if (!c[0].swing) {
             if (!seen) {
                 start = c[0].target;
@@ -235,10 +241,10 @@ test "stance feet do not move" {
 
 test "foot does not teleport across the phase wrap" {
     var g = Gait.init(.{});
-    var prev = g.update(0.0, .{}, .{}, testAttach(), 0)[0].target;
+    var prev = g.update(0.0, .{}, .{}, 0, testAttach(), 0)[0].target;
     var worst: f32 = 0;
     for (0..2000) |_| {
-        const t = g.update(0.001, .{}, .{}, testAttach(), 0)[0].target;
+        const t = g.update(0.001, .{}, .{}, 0, testAttach(), 0)[0].target;
         worst = @max(worst, t.sub(prev).len());
         prev = t;
     }
@@ -249,7 +255,7 @@ test "ripple swings exactly one leg at a time" {
     var g = Gait.init(.{ .policy = .ripple });
     var worst: u8 = 0;
     for (0..600) |_| {
-        const c = g.update(0.003, .{}, .{}, testAttach(), 0);
+        const c = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
         var n: u8 = 0;
         for (c) |x| {
             if (x.swing) n += 1;
@@ -261,22 +267,22 @@ test "ripple swings exactly one leg at a time" {
 
 test "ripple keeps five legs planted" {
     var g = Gait.init(.{ .policy = .ripple });
-    for (0..20) |_| _ = g.update(0.003, .{}, .{}, testAttach(), 0);
+    for (0..20) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
     try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
 }
 
 test "switching policy keeps the phase" {
     var g = Gait.init(.{});
-    for (0..30) |_| _ = g.update(0.01, .{}, .{}, testAttach(), 0);
+    for (0..30) |_| _ = g.update(0.01, .{}, .{}, 0, testAttach(), 0);
     const phase = g.phase;
     g.setPolicy(.ripple);
     try std.testing.expectApproxEqAbs(phase, g.phase, 1e-6);
-    for (0..20) |_| _ = g.update(0.003, .{}, .{}, testAttach(), 0);
+    for (0..20) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
     try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
 }
 
 test "support polygon counts stance legs" {
     var g = Gait.init(.{});
-    for (0..10) |_| _ = g.update(0.003, .{}, .{}, testAttach(), 0);
+    for (0..10) |_| _ = g.update(0.003, .{}, .{}, 0, testAttach(), 0);
     try std.testing.expectEqual(@as(u8, 3), g.supportPolygon().count);
 }
