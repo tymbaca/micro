@@ -1,8 +1,0 @@
-CONFIG_IDF_TARGET="esp32c3"
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-
-# у платы нет USB-UART, логи идут в USB-Serial/JTAG
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-
-# wifi-блоб большой, дефолтного мегабайта под app может не хватить
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
