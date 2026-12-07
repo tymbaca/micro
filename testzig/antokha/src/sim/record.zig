@@ -8,6 +8,10 @@ pub const Summary = struct {
     drift: f32 = 0,
     avg_speed: f32 = 0,
     max_saturation: f32 = 0,
+    /// Максимальная высота лапы за прогон: лапа вообще отрывается от пола?
+    max_foot_z: f32 = 0,
+    max_pitch: f32 = 0,
+    max_roll: f32 = 0,
     max_current: f32 = 0,
     fell: bool = false,
     servo_hot: usize = 0,
@@ -59,6 +63,9 @@ pub fn run(
     const steps: usize = @intFromFloat(seconds / dt);
     var max_sat: f32 = 0;
     var max_current: f32 = 0;
+    var max_foot: f32 = 0;
+    var max_pitch: f32 = 0;
+    var max_roll: f32 = 0;
     var fell = false;
     var line: [256]u8 = undefined;
 
@@ -78,8 +85,11 @@ pub fn run(
         if (ratio > max_sat) max_sat = ratio;
         if (current > max_current) max_current = current;
         if (tel.fallen) fell = true;
+        for (0..6) |k| max_foot = @max(max_foot, world.footPos(k).z);
 
         const p = world.bodyPose();
+        max_pitch = @max(max_pitch, @abs(p.pitch));
+        max_roll = @max(max_roll, @abs(p.roll));
         const s = std.fmt.bufPrint(&line, "{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d},{d},{d:.3}\n", .{
             @as(f32, @floatFromInt(i)) * dt, pos.x, pos.y, pos.z, p.roll, p.pitch, p.yaw,
             tel.support.count, sat, current,
@@ -98,6 +108,9 @@ pub fn run(
         .drift = drift,
         .avg_speed = if (seconds > 0) drift / seconds else 0,
         .max_saturation = max_sat,
+        .max_foot_z = max_foot,
+        .max_pitch = max_pitch,
+        .max_roll = max_roll,
         .max_current = max_current,
         .fell = fell,
         .servo_hot = hot,
@@ -118,12 +131,23 @@ test "csv has header and one row per step" {
     try std.testing.expect(!summary.fell);
 }
 
+test "walking at full stick speed" {
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    const summary = try run(std.testing.allocator, hex.config.default(), 2.0, .{ .vx = 0.15 }, &buf);
+    std.debug.print("walk15: drift={d:.3} sat={d:.2} cur={d:.2} pitch={d:.2}\n", .{
+        summary.drift, summary.max_saturation, summary.max_current, summary.max_pitch,
+    });
+    try std.testing.expect(!summary.fell);
+}
+
 test "walking forward does not fall and makes some headway" {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(std.testing.allocator);
     const summary = try run(std.testing.allocator, hex.config.default(), 2.0, .{ .vx = 0.1 }, &buf);
-    std.debug.print("walk: drift={d:.3} sat={d:.2} cur={d:.2} fell={}\n", .{
-        summary.drift, summary.max_saturation, summary.max_current, summary.fell,
+    std.debug.print("walk: drift={d:.3} sat={d:.2} cur={d:.2} fell={} footz={d:.4} pitch={d:.2} roll={d:.2}\n", .{
+        summary.drift, summary.max_saturation, summary.max_current, summary.fell, summary.max_foot_z,
+        summary.max_pitch, summary.max_roll,
     });
     try std.testing.expect(!summary.fell);
     try std.testing.expect(summary.drift > 0.01);

@@ -9,7 +9,7 @@ const servo_model = @import("servo_model.zig");
 
 pub const ground_friction: f32 = 1.5;
 pub const body_height: f32 = 0.080;
-pub const default_stand: f32 = 0.06;
+pub const default_stand: f32 = 0.060;
 pub const physics_dt: f32 = 1.0 / 240.0;
 pub const substeps: c_int = 16;
 

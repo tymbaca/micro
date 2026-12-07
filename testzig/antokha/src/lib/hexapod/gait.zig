@@ -16,6 +16,8 @@ pub const Params = struct {
     duty: f32 = 0.5,
     /// Полный ход лапы за цикл, м.
     stride: f32 = 0.030,
+    /// Потолок шага, чтобы нога не вылетала из рабочей зоны.
+    stride_max: f32 = 0.045,
     /// Высота подъёма лапы, м.
     lift: f32 = 0.015,
     /// Насколько лапа вынесена от точки крепления в стойке, м.
@@ -118,7 +120,15 @@ pub const Gait = struct {
                     const a = pose.yaw + attach[i].yaw;
                     d = .{ .x = @cos(a), .y = @sin(a), .z = 0 };
                 }
-                self.swing_to[i] = np.add(d.scale(self.params.stride * 0.5));
+                // Шаг подстраивается под команду: за одну стойку корпус уедет
+                // на v * duty * cycle, значит лапу надо поставить на половину
+                // этого пути вперёд, иначе нога упрётся в предел зоны.
+                const stance_travel = travel * duty * cycle;
+                const step = if (travel > 1e-3)
+                    std.math.clamp(stance_travel, 0.004, self.params.stride_max)
+                else
+                    self.params.stride;
+                self.swing_to[i] = np.add(d.scale(step * 0.5));
                 self.swing_to[i].z = ground_z;
             }
 
