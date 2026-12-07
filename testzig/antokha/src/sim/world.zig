@@ -7,9 +7,9 @@ const body_mod = @import("hexapod").body;
 const leg_mod = @import("hexapod").leg;
 const servo_model = @import("servo_model.zig");
 
-pub const ground_friction: f32 = 0.9;
-pub const body_height: f32 = 0.065;
-pub const stand: f32 = 0.06;
+pub const ground_friction: f32 = 1.5;
+pub const body_height: f32 = 0.080;
+pub const default_stand: f32 = 0.06;
 pub const physics_dt: f32 = 1.0 / 240.0;
 pub const substeps: c_int = 16;
 /// box3d сообщает угол сочленения вдвое больше фактического поворота тела.
@@ -27,12 +27,16 @@ const LegBodies = struct {
 pub const World = struct {
     world_id: b3.b3WorldId,
     cfg: config.Config,
+    /// Вынос лапы от точки крепления в стойке, м.
+    stand: f32 = default_stand,
     body_id: b3.b3BodyId,
     ground_id: b3.b3BodyId,
     legs: [6]LegBodies,
     joints: [config.SERVO_COUNT]b3.b3JointId,
     sign: [config.SERVO_COUNT]f32,
     targets: [config.SERVO_COUNT]f32 = @splat(0),
+    /// Последние углы, которые реально ушли в моторы.
+    applied: [config.SERVO_COUNT]f32 = @splat(std.math.nan(f32)),
     torques: [config.SERVO_COUNT]f32 = @splat(0),
     stall_override: [config.SERVO_COUNT]?f32 = @splat(null),
 
@@ -109,8 +113,8 @@ pub const World = struct {
         for (0..6) |i| {
             const a = attach[i].yaw;
             const foot = vec.Vec3{
-                .x = attach[i].local.x + @cos(a) * stand,
-                .y = attach[i].local.y + @sin(a) * stand,
+                .x = attach[i].local.x + @cos(a) * self.stand,
+                .y = attach[i].local.y + @sin(a) * self.stand,
                 .z = foot_z,
             };
             const p_leg = body_mod.legToLocal(pose, attach[i], foot);
@@ -151,6 +155,10 @@ pub const World = struct {
     }
 
     pub fn step(self: *World, dt: f32) void {
+        if (!std.mem.eql(f32, &self.applied, &self.targets)) {
+            self.applied = self.targets;
+            self.wake();
+        }
         for (0..config.SERVO_COUNT) |i| {
             const angle = b3.b3RevoluteJoint_GetAngle(self.joints[i]);
             const target = self.targets[i] * self.sign[i] * angle_scale;
@@ -182,6 +190,19 @@ pub const World = struct {
     pub fn footPos(self: *const World, leg: usize) vec.Vec3 {
         const p = b3.b3Body_GetWorldPoint(self.legs[leg].tibia, .{ .x = self.cfg.legs[leg].tibia });
         return .{ .x = p.x, .y = p.y, .z = p.z };
+    }
+
+    /// Три точки ноги в мире: конец coxa, конец femur, лапа.
+    pub fn legPoints(self: *const World, i: usize) [3]vec.Vec3 {
+        const g = self.cfg.legs[i];
+        const a = b3.b3Body_GetWorldPoint(self.legs[i].coxa, .{ .x = g.coxa });
+        const b = b3.b3Body_GetWorldPoint(self.legs[i].femur, .{ .x = g.femur });
+        const c = b3.b3Body_GetWorldPoint(self.legs[i].tibia, .{ .x = g.tibia });
+        return .{
+            .{ .x = a.x, .y = a.y, .z = a.z },
+            .{ .x = b.x, .y = b.y, .z = b.z },
+            .{ .x = c.x, .y = c.y, .z = c.z },
+        };
     }
 
     pub fn bodyPos(self: *const World) vec.Vec3 {

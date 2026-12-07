@@ -1,0 +1,127 @@
+const std = @import("std");
+const hex = @import("hexapod");
+const sim = @import("sim.zig");
+const World = sim.world.World;
+const ImuModel = sim.imu_model.ImuModel;
+
+pub const Summary = struct {
+    drift: f32 = 0,
+    avg_speed: f32 = 0,
+    max_saturation: f32 = 0,
+    max_current: f32 = 0,
+    fell: bool = false,
+    servo_hot: usize = 0,
+};
+
+const Ctx = struct {
+    world: *World,
+    imu: *ImuModel,
+};
+
+fn busWrite(ctx: ?*anyopaque, targets: []const f32, t_ms: u32) void {
+    _ = t_ms;
+    const w: *World = @ptrCast(@alignCast(ctx.?));
+    if (targets.len != hex.config.SERVO_COUNT) return;
+    var t: [hex.config.SERVO_COUNT]f32 = undefined;
+    @memcpy(&t, targets);
+    w.setTargets(&t);
+}
+
+fn imuRead(ctx: ?*anyopaque) hex.ports.imu.ImuSample {
+    const c: *Ctx = @ptrCast(@alignCast(ctx.?));
+    return c.imu.sample(c.world, sim.world.physics_dt);
+}
+
+/// Прогнать робота без окна и записать телеметрию в CSV.
+pub fn run(
+    allocator: std.mem.Allocator,
+    cfg: hex.config.Config,
+    seconds: f32,
+    cmd: hex.robot.Command,
+    out: *std.ArrayList(u8),
+) !Summary {
+    var world = try World.init(allocator, cfg);
+    defer world.deinit();
+    var imu = ImuModel.init(42);
+    var ctx = Ctx{ .world = &world, .imu = &imu };
+
+    var robot = hex.robot.Robot.init(
+        cfg,
+        .{ .ctx = &world, .write_fn = busWrite },
+        .{ .ctx = &ctx, .read_fn = imuRead },
+        .{},
+    );
+    robot.controller.base_height = sim.world.body_height;
+
+    try out.appendSlice(allocator, "t,x,y,z,roll,pitch,yaw,support,saturated,current\n");
+
+    const dt = sim.world.physics_dt;
+    const steps: usize = @intFromFloat(seconds / dt);
+    var max_sat: f32 = 0;
+    var max_current: f32 = 0;
+    var fell = false;
+    var line: [256]u8 = undefined;
+
+    for (0..steps) |i| {
+        robot.tick(dt, cmd);
+        world.step(dt);
+
+        const pos = world.bodyPos();
+        const tel = robot.telemetry();
+        var sat: usize = 0;
+        var current: f32 = 0;
+        for (0..hex.config.SERVO_COUNT) |j| {
+            if (tel.clamped[j]) sat += 1;
+            current += sim.servo_model.current(cfg.servo, world.motorTorque(j));
+        }
+        const ratio: f32 = @as(f32, @floatFromInt(sat)) / 18.0;
+        if (ratio > max_sat) max_sat = ratio;
+        if (current > max_current) max_current = current;
+        if (tel.fallen) fell = true;
+
+        const p = world.bodyPose();
+        const s = std.fmt.bufPrint(&line, "{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d:.4},{d},{d},{d:.3}\n", .{
+            @as(f32, @floatFromInt(i)) * dt, pos.x, pos.y, pos.z, p.roll, p.pitch, p.yaw,
+            tel.support.count, sat, current,
+        }) catch "";
+        try out.appendSlice(allocator, s);
+    }
+
+    const pos = world.bodyPos();
+    var hot: usize = 0;
+    for (0..hex.config.SERVO_COUNT) |j| {
+        if (@abs(world.motorTorque(j)) >= cfg.servo.stall_torque * 0.95) hot += 1;
+    }
+    const drift = @sqrt(pos.x * pos.x + pos.y * pos.y);
+
+    return .{
+        .drift = drift,
+        .avg_speed = if (seconds > 0) drift / seconds else 0,
+        .max_saturation = max_sat,
+        .max_current = max_current,
+        .fell = fell,
+        .servo_hot = hot,
+    };
+}
+
+test "csv has header and one row per step" {
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    const summary = try run(std.testing.allocator, hex.config.default(), 0.1, .{}, &buf);
+    var lines = std.mem.splitScalar(u8, buf.items, '\n');
+    _ = lines.next();
+    var n: usize = 0;
+    while (lines.next()) |l| {
+        if (l.len > 0) n += 1;
+    }
+    try std.testing.expect(n >= 24);
+    try std.testing.expect(!summary.fell);
+}
+
+test "walking forward does not fall and makes some headway" {
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    const summary = try run(std.testing.allocator, hex.config.default(), 2.0, .{ .vx = 0.1 }, &buf);
+    try std.testing.expect(!summary.fell);
+    try std.testing.expect(summary.drift > 0.01);
+}

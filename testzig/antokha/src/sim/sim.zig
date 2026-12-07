@@ -5,11 +5,13 @@ const hex = @import("hexapod");
 pub const servo_model = @import("servo_model.zig");
 pub const world = @import("world.zig");
 pub const imu_model = @import("imu_model.zig");
+pub const record = @import("record.zig");
 
 comptime {
     _ = servo_model;
     _ = world;
     _ = imu_model;
+    _ = record;
 }
 
 test "box3d header is reachable" {
