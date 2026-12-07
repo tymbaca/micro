@@ -13,7 +13,7 @@ pub const Keys = struct {
 
 pub const forward_speed: f32 = 0.10;
 pub const strafe_speed: f32 = 0.07;
-pub const turn_speed: f32 = 0.8;
+pub const turn_speed: f32 = 0.5;
 
 pub fn map(k: Keys) controller.Command {
     if (k.space) return .{};

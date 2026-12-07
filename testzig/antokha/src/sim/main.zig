@@ -51,8 +51,9 @@ const App = struct {
     cam_dist: f32 = 0.55,
     sliders: [10]ui.Slider = undefined,
     active: ?usize = null,
-    dirty_geom: bool = false,
-    dirty_mass: bool = false,
+    saved_legs: [3]f32 = .{ 0, 0, 0 },
+    saved_mass: f32 = 0,
+    saved_stand: f32 = 0,
     fps_budget: f32 = 0,
 
     fn init(self: *App, allocator: std.mem.Allocator) !void {
@@ -80,6 +81,7 @@ const App = struct {
             .projection = .perspective,
         };
         self.buildSliders();
+        self.rememberSliders();
     }
 
     fn buildSliders(self: *App) void {
@@ -112,16 +114,37 @@ const App = struct {
         self.robot.attach = hex.body.attachPoints(self.cfg.body_radius);
         for (0..6) |i| self.robot.legs[i] = .{ .geom = self.cfg.legs[i], .limits = self.cfg.limits };
         for (0..hex.config.SERVO_COUNT) |i| {
-            self.robot.channels[i].angle_min = self.cfg.limits.angle_min;
-            self.robot.channels[i].angle_max = self.cfg.limits.angle_max;
+            const lim = self.cfg.limits[i % 3];
+            self.robot.channels[i].angle_min = lim.angle_min;
+            self.robot.channels[i].angle_max = lim.angle_max;
         }
-        if (self.dirty_geom) {
-            self.world.deinit();
-            self.world.* = try World.init(self.allocator, self.cfg);
-            self.imu_ctx.world = self.world;
-            self.robot.reset();
-        } else if (self.dirty_mass) {
+        self.world.deinit();
+        self.world.* = try World.init(self.allocator, self.cfg);
+        self.imu_ctx.world = self.world;
+        self.robot.reset();
+        self.rememberSliders();
+    }
+
+    fn rememberSliders(self: *App) void {
+        self.saved_legs = .{ self.cfg.legs[0].coxa, self.cfg.legs[0].femur, self.cfg.legs[0].tibia };
+        self.saved_mass = self.cfg.mass.body;
+        self.saved_stand = self.robot.gait.params.stand;
+    }
+
+    /// Слайдеры меняют конфиг: геометрия требует пересборки мира, масса и стойка — нет.
+    fn syncSliders(self: *App) void {
+        const l = self.cfg.legs[0];
+        if (l.coxa != self.saved_legs[0] or l.femur != self.saved_legs[1] or l.tibia != self.saved_legs[2]) {
+            self.applyConfig() catch {};
+            return;
+        }
+        if (self.cfg.mass.body != self.saved_mass) {
+            self.saved_mass = self.cfg.mass.body;
             self.world.applyMass(self.cfg);
+        }
+        if (self.robot.gait.params.stand != self.saved_stand) {
+            self.saved_stand = self.robot.gait.params.stand;
+            self.robot.gait.setParams(self.robot.gait.params, self.robot.attach);
         }
     }
 };
@@ -197,6 +220,8 @@ pub fn main(init: std.process.Init.Minimal) void {
         } else if (app.active != null) {
             app.active = null;
         }
+
+        app.syncSliders();
 
         const cx = app.cam_dist * @cos(app.cam_pitch);
         app.camera.position = .{

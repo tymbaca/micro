@@ -151,8 +151,7 @@ pub const Gait = struct {
             const p1 = vec.Vec3{ .x = start.x, .y = start.y, .z = start.z + control };
             const p2 = vec.Vec3{ .x = end.x, .y = end.y, .z = end.z + control };
             const p3 = end;
-            var out = bezier3(p0, p1, p2, p3, t);
-            out.z += ground_z;
+            const out = bezier3(p0, p1, p2, p3, t);
             return out;
         }
 
