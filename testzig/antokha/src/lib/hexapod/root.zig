@@ -7,6 +7,8 @@ comptime {
     _ = @import("leg.zig");
     _ = @import("body.zig");
     _ = @import("gait.zig");
+    _ = @import("controller.zig");
+    _ = @import("input.zig");
 }
 
 test "root compiles" {
