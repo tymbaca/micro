@@ -2,10 +2,17 @@ const std = @import("std");
 const vec = @import("vec.zig");
 const body = @import("body.zig");
 
+pub const Policy = enum {
+    /// Две группы по три ноги.
+    tripod,
+    /// По одной ноге в переносе, фронт-тыл по кругу.
+    ripple,
+};
+
 pub const Params = struct {
     /// Длительность полного цикла, с.
     cycle_s: f32 = 0.6,
-    /// Доля цикла, которую нога стоит на земле.
+    /// Доля цикла, которую нога стоит на земле (для трипода).
     duty: f32 = 0.5,
     /// Полный ход лапы за цикл, м.
     stride: f32 = 0.030,
@@ -13,6 +20,8 @@ pub const Params = struct {
     lift: f32 = 0.015,
     /// Насколько лапа вынесена от точки крепления в стойке, м.
     stand: f32 = 0.060,
+    /// Какая походка активна.
+    policy: Policy = .tripod,
 };
 
 pub const FootCmd = struct {
@@ -27,6 +36,23 @@ pub const Support = struct {
 };
 
 const tripod_offset = [6]f32{ 0.0, 0.5, 0.0, 0.5, 0.0, 0.5 };
+const ripple_offset = [6]f32{ 0.0, 2.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0, 3.0 / 6.0, 5.0 / 6.0 };
+
+/// Сдвиг фазы ноги для выбранной походки.
+pub fn legOffset(policy: Policy, leg: usize) f32 {
+    return switch (policy) {
+        .tripod => tripod_offset[leg],
+        .ripple => ripple_offset[leg],
+    };
+}
+
+/// Доля цикла в стойке. Трипод держит три ноги разом, ripple — пять.
+pub fn effectiveDuty(params: Params) f32 {
+    return switch (params.policy) {
+        .tripod => params.duty,
+        .ripple => 5.0 / 6.0,
+    };
+}
 
 pub const Gait = struct {
     params: Params = .{},
@@ -74,8 +100,9 @@ pub const Gait = struct {
 
         var out: [6]FootCmd = undefined;
         for (0..6) |i| {
-            const lp = frac(self.phase + tripod_offset[i]);
-            const swing = lp >= self.params.duty;
+            const lp = frac(self.phase + legOffset(self.params.policy, i));
+            const duty = effectiveDuty(self.params);
+            const swing = lp >= duty;
             const np = self.neutral(pose, attach[i]);
 
             if (!self.started[i]) {
@@ -84,7 +111,7 @@ pub const Gait = struct {
                 self.prev_phase[i] = lp;
             }
 
-            if (swing and self.prev_phase[i] < self.params.duty) {
+            if (swing and self.prev_phase[i] < duty) {
                 self.swing_from[i] = self.planted[i];
                 var d = dir;
                 if (d.len() < 1e-3) {
@@ -96,8 +123,8 @@ pub const Gait = struct {
             }
 
             if (swing) {
-                const span = @max(1.0 - self.params.duty, 1e-3);
-                const t = std.math.clamp((lp - self.params.duty) / span, 0, 1);
+                const span = @max(1.0 - duty, 1e-3);
+                const t = std.math.clamp((lp - duty) / span, 0, 1);
                 const p = self.swing_from[i].add(self.swing_to[i].sub(self.swing_from[i]).scale(t));
                 out[i] = .{
                     .target = .{
@@ -109,7 +136,7 @@ pub const Gait = struct {
                     .phase = lp,
                 };
             } else {
-                if (!swing and self.prev_phase[i] >= self.params.duty) {
+                if (!swing and self.prev_phase[i] >= duty) {
                     self.planted[i] = self.swing_to[i];
                 }
                 out[i] = .{
@@ -123,10 +150,17 @@ pub const Gait = struct {
         return out;
     }
 
+    /// Переключить походку на ходу: фаза сохраняется, ноги переносятся заново.
+    pub fn setPolicy(self: *Gait, policy: Policy) void {
+        if (self.params.policy == policy) return;
+        self.params.policy = policy;
+        self.started = @splat(false);
+    }
+
     pub fn supportPolygon(self: *const Gait) Support {
         var s = Support{};
         for (0..6) |i| {
-            if (self.started[i] and self.prev_phase[i] < self.params.duty) {
+            if (self.started[i] and self.prev_phase[i] < effectiveDuty(self.params)) {
                 s.points[s.count] = self.planted[i];
                 s.count += 1;
             }
@@ -199,6 +233,36 @@ test "foot does not teleport across the phase wrap" {
         prev = t;
     }
     try std.testing.expect(worst < 0.02);
+}
+
+test "ripple swings exactly one leg at a time" {
+    var g = Gait.init(.{ .policy = .ripple });
+    var worst: u8 = 0;
+    for (0..600) |_| {
+        const c = g.update(0.003, .{}, .{}, testAttach(), 0);
+        var n: u8 = 0;
+        for (c) |x| {
+            if (x.swing) n += 1;
+        }
+        worst = @max(worst, n);
+    }
+    try std.testing.expect(worst == 1);
+}
+
+test "ripple keeps five legs planted" {
+    var g = Gait.init(.{ .policy = .ripple });
+    for (0..20) |_| _ = g.update(0.003, .{}, .{}, testAttach(), 0);
+    try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
+}
+
+test "switching policy keeps the phase" {
+    var g = Gait.init(.{});
+    for (0..30) |_| _ = g.update(0.01, .{}, .{}, testAttach(), 0);
+    const phase = g.phase;
+    g.setPolicy(.ripple);
+    try std.testing.expectApproxEqAbs(phase, g.phase, 1e-6);
+    for (0..20) |_| _ = g.update(0.003, .{}, .{}, testAttach(), 0);
+    try std.testing.expectEqual(@as(u8, 5), g.supportPolygon().count);
 }
 
 test "support polygon counts stance legs" {
