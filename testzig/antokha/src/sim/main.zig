@@ -179,8 +179,8 @@ pub fn main(init: std.process.Init.Minimal) void {
             .space = rl.isKeyDown(.space),
         };
         if (rl.isKeyPressed(.r)) {
-            app.robot.reset();
-            app.world.setTargets(&app.world.standingTargets());
+            // Полный сброс: пересобрать мир с нуля в стойке, а не просто обнулить контроллер.
+            app.applyConfig() catch {};
         }
         if (rl.isKeyPressed(.one)) app.robot.gait.setPolicy(.tripod);
         if (rl.isKeyPressed(.two)) app.robot.gait.setPolicy(.tetrapod);
