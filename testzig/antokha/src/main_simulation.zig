@@ -100,8 +100,10 @@ const App = struct {
 
 pub fn main(init: std.process.Init.Minimal) void {
     var selftest = false;
-    var it = std.process.Args.Iterator.init(init.args);
-    while (it.next()) |arg| {
+    // На Windows Iterator.init запрещён — нужен вариант с аллокатором.
+    var args_it = std.process.Args.Iterator.initAllocator(init.args, std.heap.page_allocator) catch return;
+    defer args_it.deinit();
+    while (args_it.next()) |arg| {
         if (std.mem.eql(u8, arg, "--selftest")) selftest = true;
     }
 
