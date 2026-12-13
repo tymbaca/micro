@@ -21,9 +21,12 @@ V+ — отдельное питание серв 5–6 В, минус общи�
 
 ## Сборка
 
-Из шелла, где уже поднят IDF (`source ~/esp/esp-idf/export.sh`):
+Сначала python, потом IDF — export.sh берёт первый `python3` из PATH, и
+системный 3.14 venv от IDF не подойдёт:
 
 ```bash
+export PATH="$HOME/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin:$PATH"
+source ~/esp/esp-idf/export.sh
 zig build
 zig build flash -Dport=/dev/ttyACM0
 zig build monitor -Dport=/dev/ttyACM0
