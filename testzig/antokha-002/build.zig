@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
 
     // Порт и путь до IDF берём у окружения, если не заданы флагом
     const port = b.option([]const u8, "port", "serial port платы (по умолчанию $ESP_PORT, иначе автопоиск)") orelse "";
-    const idf_path = b.option([]const u8, "idf", "путь до ESP-IDF (по умолчанию $ESP_IDF)") orelse "$ESP_IDF";
+    const idf_path = b.option([]const u8, "idf", "путь до ESP-IDF (по умолчанию $ESP_IDF или $IDF_PATH)") orelse "${ESP_IDF:-${IDF_PATH:-$HOME/esp/esp-idf}}";
     const python = b.option([]const u8, "python", "каталог с python3, если export.sh его не находит") orelse "";
 
     const python_path = if (python.len == 0) "" else fmt(b, "export PATH=\"{s}:$PATH\"; ", .{python});
@@ -75,7 +75,7 @@ pub fn build(b: *std.Build) void {
 fn preprocessScript(b: *std.Build, python_path: []const u8, idf_path: []const u8) []const u8 {
     return fmt(b,
         \\set -e
-        \\{s}. {s}/export.sh >/dev/null 2>&1
+        \\{s}. {s}/export.sh >/dev/null 2>&1 || {{ echo "IDF не найден: {s}" >&2; exit 1; }}
         \\python3 - "$1" <<'PY'
         \\import json, re, shlex, subprocess, sys
         \\
@@ -162,12 +162,12 @@ fn preprocessScript(b: *std.Build, python_path: []const u8, idf_path: []const u8
         \\
         \\open(out, "w").write("\n".join(res))
         \\PY
-    , .{ python_path, idf_path });
+    , .{ python_path, idf_path, idf_path });
 }
 
 fn idfStep(b: *std.Build, python_path: []const u8, idf_path: []const u8, args: []const u8) *std.Build.Step.Run {
-    const script = fmt(b, "{s}. {s}/export.sh >/dev/null 2>&1; exec idf.py {s}", .{
-        python_path, idf_path, args,
+    const script = fmt(b, "{s}. {s}/export.sh >/dev/null 2>&1 || {{ echo \"IDF не найден: {s}\" >&2; exit 1; }}; exec idf.py {s}", .{
+        python_path, idf_path, idf_path, args,
     });
     const run = b.addSystemCommand(&.{ "bash", "-c", script });
     run.setCwd(b.path("."));
@@ -182,8 +182,8 @@ fn idfPortStep(b: *std.Build, python_path: []const u8, idf_path: []const u8, por
     else
         "P=\"$ESP_PORT\"; if [ -z \"$P\" ]; then P=$(ls /dev/cu.usbmodem* /dev/cu.usbserial* /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | head -n 1); fi; ";
     const script = fmt(b,
-        "{s}. {s}/export.sh >/dev/null 2>&1; {s}if [ -n \"$P\" ]; then echo \"port: $P\"; exec idf.py -p \"$P\" {s}; fi; exec idf.py {s}",
-        .{ python_path, idf_path, find, action, action },
+        "{s}. {s}/export.sh >/dev/null 2>&1 || {{ echo \"IDF не найден: {s}\" >&2; exit 1; }}; {s}if [ -n \"$P\" ]; then echo \"port: $P\"; exec idf.py -p \"$P\" {s}; fi; exec idf.py {s}",
+        .{ python_path, idf_path, idf_path, find, action, action },
     );
     const run = b.addSystemCommand(&.{ "bash", "-c", script });
     run.setCwd(b.path("."));
