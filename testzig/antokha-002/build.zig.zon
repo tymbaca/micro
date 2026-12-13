@@ -1,0 +1,12 @@
+.{
+    .name = .antokha_002,
+    .version = "0.0.0",
+    .fingerprint = 0xf8a7badb8d1c39fe,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

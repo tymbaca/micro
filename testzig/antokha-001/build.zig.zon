@@ -2,7 +2,7 @@
     .name = .antokha,
     .version = "0.0.0",
     .fingerprint = 0x3e57c3ffe8191a1c,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .paths = .{
         "build.zig",
         "build.zig.zon",

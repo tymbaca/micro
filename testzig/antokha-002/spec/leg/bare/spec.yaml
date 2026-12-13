@@ -1,0 +1,198 @@
+# ESP32-C3 + 3x MG90S
+# 2S 18650 -> BUCK20 (5.5V) -> servos
+#           -> BUCK3  (5.0V) -> ESP32-C3
+# грязная земля: всё на один терминальный блок GNDBUS
+
+connectors:
+  BAT:
+    type: 18650 x2 (2S) + BMS
+    subtype: XT60
+    pinlabels: [BAT+, BAT+2, BAT-]
+
+  BUCK20:
+    type: Buck 20A
+    subtype: screw terminal
+    pinlabels: [IN+, IN-, OUT+, OUT-]
+
+  BUCK3:
+    type: Buck 3A
+    subtype: screw terminal
+    pinlabels: [IN+, IN-, OUT+, OUT-]
+
+  VBUS55:
+    type: Terminal strip +5.5V
+    pinlabels: [IN, S1, S2, S3, CAP]
+
+  GNDBUS:
+    type: Terminal strip GND
+    pinlabels: [BAT, B20-, B3-, B20o-, B3o-, S1, S2, S3, ESP, CAP]
+
+  CAP:
+    type: 1000uF 10V + 100nF
+    pinlabels: ["+", "-"]
+
+  ESP:
+    type: ESP32-C3 devkit
+    pinlabels: [5V, GND, GPIO4, GPIO5, GPIO6]
+
+  S1:
+    type: MG90S
+    pinlabels: [V+, GND, SIG]
+  S2:
+    type: MG90S
+    pinlabels: [V+, GND, SIG]
+  S3:
+    type: MG90S
+    pinlabels: [V+, GND, SIG]
+
+cables:
+  # --- питание от батареи ---
+  C1:
+    wirecount: 1
+    gauge: 1.0 mm2
+    length: 0.25
+    colors: [RD]
+  C2:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.25
+    colors: [RD]
+  C3:
+    wirecount: 1
+    gauge: 1.0 mm2
+    length: 0.25
+    colors: [BK]
+  C4:
+    wirecount: 1
+    gauge: 1.0 mm2
+    length: 0.25
+    colors: [BK]
+  C5:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.25
+    colors: [BK]
+
+  # --- выход BUCK20 -> рейка 5.5V ---
+  C6:
+    wirecount: 1
+    gauge: 0.75 mm2
+    length: 0.2
+    colors: [RD]
+  C7:
+    wirecount: 1
+    gauge: 0.75 mm2
+    length: 0.2
+    colors: [BK]
+
+  # --- BUCK3 -> ESP ---
+  C8:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.2
+    colors: [RD]
+  C9:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.2
+    colors: [BK]
+
+  # --- +5.5V на сервы и конденсатор ---
+  C10:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [RD]
+  C11:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [RD]
+  C12:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [RD]
+  C13:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.1
+    colors: [RD]
+
+  # --- земля серв, ESP, конденсатора ---
+  C14:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [BK]
+  C15:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [BK]
+  C16:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.3
+    colors: [BK]
+  C17:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.2
+    colors: [BK]
+  C18:
+    wirecount: 1
+    gauge: 0.5 mm2
+    length: 0.1
+    colors: [BK]
+
+  # --- сигналы PWM ---
+  C19:
+    wirecount: 1
+    gauge: 0.25 mm2
+    length: 0.3
+    colors: [YE]
+  C20:
+    wirecount: 1
+    gauge: 0.25 mm2
+    length: 0.3
+    colors: [YE]
+  C21:
+    wirecount: 1
+    gauge: 0.25 mm2
+    length: 0.3
+    colors: [YE]
+
+connections:
+  # батарея -> входы преобразователей
+  - [BAT: [1], C1: [1], BUCK20: [1]]     # BAT+ -> BUCK20 IN+
+  - [BAT: [2], C2: [1], BUCK3: [1]]      # BAT+ -> BUCK3  IN+
+  - [BAT: [3], C3: [1], GNDBUS: [1]]     # BAT- -> GND
+  - [GNDBUS: [2], C4: [1], BUCK20: [2]]  # GND -> BUCK20 IN-
+  - [GNDBUS: [3], C5: [1], BUCK3: [2]]   # GND -> BUCK3  IN-
+
+  # BUCK20 5.5V -> рейка серв
+  - [BUCK20: [3], C6: [1], VBUS55: [1]]
+  - [BUCK20: [4], C7: [1], GNDBUS: [4]]
+
+  # BUCK3 5V -> ESP
+  - [BUCK3: [3], C8: [1], ESP: [1]]
+  - [BUCK3: [4], C9: [1], GNDBUS: [5]]
+
+  # +5.5V -> сервы и конденсатор
+  - [VBUS55: [2], C10: [1], S1: [1]]
+  - [VBUS55: [3], C11: [1], S2: [1]]
+  - [VBUS55: [4], C12: [1], S3: [1]]
+  - [VBUS55: [5], C13: [1], CAP: [1]]
+
+  # земля -> сервы, ESP, конденсатор
+  - [GNDBUS: [6], C14: [1], S1: [2]]
+  - [GNDBUS: [7], C15: [1], S2: [2]]
+  - [GNDBUS: [8], C16: [1], S3: [2]]
+  - [GNDBUS: [9], C17: [1], ESP: [2]]
+  - [GNDBUS: [10], C18: [1], CAP: [2]]
+
+  # PWM
+  - [ESP: [3], C19: [1], S1: [3]]
+  - [ESP: [4], C20: [1], S2: [3]]
+  - [ESP: [5], C21: [1], S3: [3]]
