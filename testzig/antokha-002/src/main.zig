@@ -140,14 +140,19 @@ pub export fn app_main() callconv(.c) void {
 
     initPca9685();
 
-    var high = true;
+    // По одному каналу за раз: все 16 разом 3-амперный buck не тянет,
+    // V+ проседает и сервы начинают дёргаться вразнобой.
+    var ch: usize = 0;
     while (true) {
-        const us = if (high) MAX_US else MIN_US;
-        for (0..CHANNELS) |i| {
-            setPulseUs(@intCast(i), us);
-            _ = printf("[antokha2] канал %u -> %u мкс\n", @as(c_uint, i), @as(c_uint, us));
-        }
+        const idx: u8 = @intCast(ch);
+        setPulseUs(idx, MAX_US);
+        _ = printf("[antokha2] канал %u -> %u мкс\n", @as(c_uint, idx), @as(c_uint, MAX_US));
         delayMs(PERIOD_MS);
-        high = !high;
+
+        setPulseUs(idx, MIN_US);
+        _ = printf("[antokha2] канал %u -> %u мкс\n", @as(c_uint, idx), @as(c_uint, MIN_US));
+        delayMs(PERIOD_MS);
+
+        ch = (ch + 1) % CHANNELS;
     }
 }
