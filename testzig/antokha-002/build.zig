@@ -21,8 +21,11 @@ pub fn build(b: *std.Build) void {
 
     const python_path = if (python.len == 0) "" else fmt(b, "export PATH=\"{s}:$PATH\"; ", .{python});
 
-    // CMake генерит build/compile_commands.json, из него берём флаги сборки C
-    const reconfigure = idfStep(b, python_path, idf_path, "reconfigure");
+    // CMake генерит build/compile_commands.json, из него берём флаги сборки C.
+    // Метка build/.configured: если прошлый configure оборвался (Ctrl+C, таймаут),
+    // build/ остаётся битым и следующие запуски падают на component_requires —
+    // тогда сносим его и конфигурим с нуля.
+    const reconfigure = reconfigureStep(b, python_path, idf_path);
 
     // IDF-заголовки -> единый .c (препроцессор esp-тулчейна + правка битфилдов)
     const preprocess = b.addSystemCommand(&.{ "bash", "-c", preprocessScript(b, python_path, idf_path), "bash" });
@@ -70,6 +73,24 @@ pub fn build(b: *std.Build) void {
     const monitor = idfPortStep(b, python_path, idf_path, port, "monitor");
     const monitor_step = b.step("monitor", "Смотреть логи");
     monitor_step.dependOn(&monitor.step);
+
+    const clean_cmd = b.addSystemCommand(&.{ "bash", "-c", "rm -rf build sdkconfig zig-out" });
+    clean_cmd.setCwd(b.path("."));
+    const clean_step = b.step("clean", "Снести build, sdkconfig и zig-out");
+    clean_step.dependOn(&clean_cmd.step);
+}
+
+fn reconfigureStep(b: *std.Build, python_path: []const u8, idf_path: []const u8) *std.Build.Step.Run {
+    const script = fmt(b,
+        \\{s}. {s}/export.sh >/dev/null 2>&1 || {{ echo "IDF не найден: {s}" >&2; exit 1; }}
+        \\if [ -d build ] && [ ! -f build/.configured ]; then rm -rf build; fi
+        \\rm -f build/.configured
+        \\idf.py reconfigure
+        \\touch build/.configured
+    , .{ python_path, idf_path, idf_path });
+    const run = b.addSystemCommand(&.{ "bash", "-c", script });
+    run.setCwd(b.path("."));
+    return run;
 }
 
 fn preprocessScript(b: *std.Build, python_path: []const u8, idf_path: []const u8) []const u8 {
