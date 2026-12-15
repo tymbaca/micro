@@ -27,7 +27,7 @@ const OSC_HZ: u32 = 25_000_000;
 
 // --- что качаем -------------------------------------------------------------
 
-const CHANNEL: u8 = 0;
+const CHANNELS: u8 = 16;
 const MIN_US: u16 = 1000;
 const MAX_US: u16 = 2000;
 const PERIOD_MS: u32 = 2000;
@@ -143,8 +143,10 @@ pub export fn app_main() callconv(.c) void {
     var high = true;
     while (true) {
         const us = if (high) MAX_US else MIN_US;
-        setPulseUs(CHANNEL, us);
-        _ = printf("[antokha2] канал %u -> %u мкс\n", @as(c_uint, CHANNEL), @as(c_uint, us));
+        for (0..CHANNELS) |i| {
+            setPulseUs(@intCast(i), us);
+            _ = printf("[antokha2] канал %u -> %u мкс\n", @as(c_uint, i), @as(c_uint, us));
+        }
         delayMs(PERIOD_MS);
         high = !high;
     }
