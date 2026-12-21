@@ -30,6 +30,6 @@ app_main :: proc "c" () {
 	for {
 		gpio_set_level(LED_GPIO, level)
 		level = 1 - level
-		vTaskDelay(TICKS_PER_SECOND / 4) // 250 мс
+		vTaskDelay(TICKS_PER_SECOND / 8)
 	}
 }

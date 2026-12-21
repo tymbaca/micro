@@ -12,11 +12,14 @@ ESP32-C3 + Odin (форк с `freestanding_riscv32`): прошивка цели�
 ## Сборка
 
 ```bash
-export PATH="$HOME/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin:$PATH"
-source ~/esp/esp-idf/export.sh
-idf.py build
-idf.py -p /dev/ttyACM0 flash monitor
+make                 # собрать и прошить
+make flash-monitor   # собрать, прошить и открыть монитор
+make build           # только собрать
+make monitor         # монитор порта (Ctrl+] — выход)
+make clean           # снести build и sdkconfig
+make PORT=/dev/ttyUSB0   # другой порт
 ```
 
+Makefile сам подхватывает python 3.12, `~/esp/esp-idf/export.sh` и `sg dialout`.
 Компилятор Odin по умолчанию берётся из `../../Odin/odin`, можно переопределить:
 `ODIN=/path/to/odin idf.py build`.
