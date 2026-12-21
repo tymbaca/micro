@@ -21,5 +21,4 @@ make PORT=/dev/ttyUSB0   # другой порт
 ```
 
 Makefile сам подхватывает python 3.12, `~/esp/esp-idf/export.sh` и `sg dialout`.
-Компилятор Odin по умолчанию берётся из `../../Odin/odin`, можно переопределить:
-`ODIN=/path/to/odin idf.py build`.
+`odin` должен быть в `PATH`.

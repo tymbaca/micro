@@ -1,19 +1,10 @@
 # Прошивка целиком на Odin: app_main экспортируется из main.odin и вызывается
-# IDF-шным main_task. Путь до компилятора можно передать через окружение:
-# ODIN=/path/to/odin idf.py build
+# IDF-шным main_task. Компилятор odin должен быть в PATH.
 
 idf_component_register(
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_driver_gpio
 )
-
-if(NOT DEFINED ODIN)
-    if(DEFINED ENV{ODIN})
-        set(ODIN "$ENV{ODIN}")
-    else()
-        set(ODIN "${CMAKE_CURRENT_LIST_DIR}/../../Odin/odin")
-    endif()
-endif()
 
 set(ODIN_SRC "${CMAKE_CURRENT_LIST_DIR}/main.odin")
 set(ODIN_OBJ "${CMAKE_CURRENT_BINARY_DIR}/odin.o")
@@ -22,7 +13,7 @@ set(ODIN_LIB "${CMAKE_CURRENT_BINARY_DIR}/libodin.a")
 # odin build -out:odin без расширения пишет один объектник odin.o
 add_custom_command(
     OUTPUT "${ODIN_LIB}"
-    COMMAND "${ODIN}" build "${ODIN_SRC}"
+    COMMAND odin build "${ODIN_SRC}"
             -file
             -target:freestanding_riscv32
             -build-mode:object
